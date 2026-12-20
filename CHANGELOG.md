@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `hierarchy_filter` parameter for raw and wide form functions, selecting features by names from the data hierarchy (theme, type, subtype, class, subclass and places categories) validated against the release, with named groups for the wide form producing a single boolean column per group
+- `--hierarchy-filter` and `--hierarchy-filter-file` CLI options
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 
 ### Changed

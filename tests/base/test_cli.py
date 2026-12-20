@@ -463,6 +463,38 @@ def test_transient_mode(test_release_version: str) -> None:
     ],
     "files/monaco_output_zstd_22.parquet",
 )  # type: ignore
+@P.case(
+    "Hierarchy filter",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter",
+        '["road"]',
+        "--output",
+        "files/monaco_output_hierarchy_filter.parquet",
+    ],
+    "files/monaco_output_hierarchy_filter.parquet",
+)  # type: ignore
+@P.case(
+    "Hierarchy filter file",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter-file",
+        "tests/test_files/hierarchy_filter.json",
+        "--output",
+        "files/monaco_output_hierarchy_filter_file.parquet",
+    ],
+    "files/monaco_output_hierarchy_filter_file.parquet",
+)  # type: ignore
 def test_proper_args(args: list[str], expected_result: str) -> None:
     """Test if runs properly with options."""
     result = runner.invoke(cli.app, args)
@@ -571,6 +603,60 @@ def test_proper_args(args: list[str], expected_result: str) -> None:
         "building",
         "--filter",
         "confidence > 0.9",
+    ],
+)  # type: ignore
+@P.case(
+    "Hierarchy filter with wrong JSON",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter",
+        "[road",
+    ],
+)  # type: ignore
+@P.case(
+    "Hierarchy filter with skipped level",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter",
+        '["primary"]',
+    ],
+)  # type: ignore
+@P.case(
+    "Hierarchy filter with nonexistent file",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter-file",
+        "nonexistent_hierarchy_filter.json",
+    ],
+)  # type: ignore
+@P.case(
+    "Two hierarchy filters",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter",
+        '["road"]',
+        "--hierarchy-filter-file",
+        "tests/test_files/hierarchy_filter.json",
     ],
 )  # type: ignore
 def test_wrong_args(args: list[str], capsys: pytest.CaptureFixture) -> None:

@@ -1,5 +1,6 @@
 """CLI module for the OvertureMaestro functions."""
 
+import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Optional, cast
@@ -343,6 +344,36 @@ class PyArrowExpressionParser:
             ) from ex
 
 
+class HierarchyFilterJsonParser:
+    """Parser for hierarchy filter in JSON form."""
+
+    name = "TEXT (JSON)"
+
+    def convert(self, value, param=None, ctx=None):  # type: ignore
+        """Convert parameter value."""
+        if not value:
+            return None
+        try:
+            return json.loads(value)
+        except Exception:
+            raise typer.BadParameter(f"Cannot parse provided hierarchy filter: {value}") from None
+
+
+class HierarchyFilterFileParser(HierarchyFilterJsonParser):
+    """Parser for hierarchy filter in file form."""
+
+    name = "PATH"
+
+    def convert(self, value, param=None, ctx=None):  # type: ignore
+        """Convert parameter value."""
+        if not value:
+            return None
+
+        value = _path_callback(ctx=ctx, value=value)
+
+        return super().convert(Path(value).read_text(), param, ctx)  # type: ignore
+
+
 @app.command()  # type: ignore
 def main(
     theme_value: Annotated[
@@ -507,6 +538,38 @@ def main(
             show_default=False,
         ),
     ] = None,
+    hierarchy_filter: Annotated[
+        Optional[str],
+        typer.Option(
+            help=(
+                "Names from the data hierarchy below the given type used to filter the data in"
+                " the [bold dark_orange]JSON text[/bold dark_orange] form,"
+                ' e.g. \'["bridge", "power"]\' for base/infrastructure'
+                ' or \'{"road": ["primary"]}\' for transportation/segment.'
+                " Levels can't be skipped, except for places categories, which are passed"
+                " as a flat list of names from any taxonomy level."
+                " Cannot be used together with"
+                " [bold bright_cyan]hierarchy-filter-file[/bold bright_cyan]."
+            ),
+            parser=HierarchyFilterJsonParser().convert,
+            metavar=HierarchyFilterJsonParser.name,
+            show_default=False,
+        ),
+    ] = None,
+    hierarchy_filter_file: Annotated[
+        Optional[str],
+        typer.Option(
+            help=(
+                "Names from the data hierarchy below the given type used to filter the data in"
+                " the [bold dark_orange]JSON file[/bold dark_orange] form."
+                " Cannot be used together with"
+                " [bold bright_cyan]hierarchy-filter[/bold bright_cyan]."
+            ),
+            parser=HierarchyFilterFileParser().convert,
+            metavar=HierarchyFilterFileParser.name,
+            show_default=False,
+        ),
+    ] = None,
     compression: Annotated[
         str,
         typer.Option(
@@ -667,6 +730,13 @@ def main(
     if number_of_geometries_provided > 1:
         raise typer.BadParameter("Provided more than one geometry for filtering")
 
+    if hierarchy_filter is not None and hierarchy_filter_file is not None:
+        raise typer.BadParameter("Provided more than one hierarchy filter")
+
+    hierarchy_filter_value = (
+        hierarchy_filter if hierarchy_filter is not None else hierarchy_filter_file
+    )
+
     geometry_filter_value = (
         geom_filter_bbox
         or geom_filter_file
@@ -699,6 +769,18 @@ def main(
             f"Dataset of theme = {theme_value} and type = {type_value} doesn't exist."
         )
 
+    if hierarchy_filter_value is not None:
+        from overturemaestro.hierarchy_filter import resolve_hierarchy_filter
+        from overturemaestro.release_index import get_newest_release_version
+
+        try:
+            resolve_hierarchy_filter(
+                {theme_value: {type_value: hierarchy_filter_value}},
+                release=release_version or get_newest_release_version(),
+            )
+        except ValueError as ex:
+            raise typer.BadParameter(str(ex)) from None
+
     pyarrow_filter = None
 
     if pyarrow_filters:
@@ -717,6 +799,7 @@ def main(
         result_file_path=result_file_path,
         verbosity_mode=verbosity_mode,
         pyarrow_filter=pyarrow_filter,
+        hierarchy_filter=hierarchy_filter_value,
         compression=compression,
         compression_level=compression_level,
         row_group_size=row_group_size,

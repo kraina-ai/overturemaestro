@@ -7,7 +7,7 @@ import warnings
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Protocol, Union, overload
+from typing import TYPE_CHECKING, Any, Optional, Protocol, Union, cast, overload
 
 import numpy as np
 import pandas as pd
@@ -55,6 +55,16 @@ from overturemaestro.data_downloader import (
     download_data_for_multiple_types,
 )
 from overturemaestro.elapsed_time_decorator import show_total_elapsed_time_decorator
+from overturemaestro.hierarchy_filter import (
+    GroupedHierarchyFilter,
+    HierarchyFilter,
+    ResolvedHierarchyFilter,
+    apply_hierarchy_filter,
+    filter_wide_column_definitions,
+    hierarchy_filter_to_sql_condition,
+    is_grouped_hierarchy_filter,
+    resolve_hierarchy_filter,
+)
 from overturemaestro.release_index import (
     LFS_DIRECTORY_URL,
     _check_release_version,
@@ -112,13 +122,13 @@ def _transform_to_wide_form(
     connection = set_up_duckdb_connection(working_directory)
 
     if include_all_possible_columns:
-        wide_column_definitions = _get_wide_column_definitions(
+        wide_column_definitions_df = _get_wide_column_definitions(
             theme=theme,
             type=type,
             release_version=release_version,
             hierarchy_columns=hierarchy_columns,
             verbosity_mode="silent",
-        ).to_dict(orient="records")
+        )
     else:
         joined_hierarchy_columns = ",".join(hierarchy_columns)
 
@@ -133,9 +143,15 @@ def _transform_to_wide_form(
         ORDER BY column_name
         """
 
-        wide_column_definitions = (
-            connection.sql(available_colums_sql_query).fetchdf().to_dict(orient="records")
-        )
+        wide_column_definitions_df = connection.sql(available_colums_sql_query).fetchdf()
+
+    wide_column_definitions = filter_wide_column_definitions(
+        wide_column_definitions_df,
+        theme=theme,
+        type=type,
+        hierarchy_paths=kwargs.get("hierarchy_paths"),
+        release=release_version,
+    ).to_dict(orient="records")
 
     case_clauses = []
 
@@ -217,6 +233,60 @@ def _transform_to_wide_form_without_hierarchy(
     return output_path
 
 
+def _transform_to_hierarchy_groups(
+    theme: str,
+    type: str,
+    release_version: str,
+    parquet_file: Path,
+    output_path: Path,
+    compression: str,
+    compression_level: int,
+    row_group_size: int,
+    working_directory: Union[str, Path],
+    grouped_hierarchy_filter: dict[str, ResolvedHierarchyFilter],
+    include_alternate_categories: bool,
+) -> Path:
+    case_clauses = []
+    for group_name, resolved_hierarchy_filter in grouped_hierarchy_filter.items():
+        condition = "false"
+        if (theme, type) in resolved_hierarchy_filter:
+            condition = hierarchy_filter_to_sql_condition(
+                theme=theme,
+                type=type,
+                hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
+                release=release_version,
+                include_alternate_categories=include_alternate_categories,
+            )
+        escaped_group_name = group_name.replace('"', '""')
+        case_clauses.append(f'COALESCE(({condition}), False) AS "{escaped_group_name}"')
+
+    connection = set_up_duckdb_connection(working_directory)
+
+    query = f"""
+    COPY (
+        SELECT
+            id,
+            geometry,
+            {", ".join(case_clauses)}
+        FROM read_parquet(
+            '{parquet_file}',
+            hive_partitioning=false
+        )
+    ) TO '{output_path}' (
+        FORMAT 'parquet',
+        ROW_GROUP_SIZE {row_group_size},
+        COMPRESSION {compression},
+        COMPRESSION_LEVEL {compression_level},
+        PER_THREAD_OUTPUT false
+    )
+    """
+
+    connection.execute(query)
+    connection.close()
+
+    return output_path
+
+
 def _prepare_download_parameters_for_poi(
     theme: str,
     type: str,
@@ -259,12 +329,18 @@ def _transform_poi_to_wide_form(
 
     primary_category_only = kwargs.get("places_use_primary_category_only", False)
 
-    wide_column_definitions = _get_wide_column_definitions_for_poi(
+    wide_column_definitions = filter_wide_column_definitions(
+        _get_wide_column_definitions_for_poi(
+            theme=theme,
+            type=type,
+            release_version=release_version,
+            hierarchy_columns=hierarchy_columns,
+            verbosity_mode="silent",
+        ),
         theme=theme,
         type=type,
-        release_version=release_version,
-        hierarchy_columns=hierarchy_columns,
-        verbosity_mode="silent",
+        hierarchy_paths=kwargs.get("hierarchy_paths"),
+        release=release_version,
     )
 
     if not include_all_possible_columns:
@@ -623,12 +699,13 @@ def get_theme_type_classification(release: str) -> dict[tuple[str, str], WideFor
 
 @overload
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -645,13 +722,14 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
 @overload
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: str,
     *,
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -668,13 +746,14 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
 @overload
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -691,13 +770,14 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
 @show_total_elapsed_time_decorator(total_steps=5)  # type: ignore[untyped-decorator]
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -718,7 +798,8 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     on dataset schema.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
@@ -733,6 +814,16 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features and wide form columns, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
+            skipped, except for places categories, which are passed as a flat list of names from
+            any taxonomy level and match all their descendants. If theme type pairs are None, they
+            are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
+            named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
+            has a single boolean column per group instead of the hierarchy columns.
+            Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -765,14 +856,38 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     Returns:
         Path: Path to the generated GeoParquet file.
     """
+    if not release:
+        release = get_newest_release_version()
+
+    classified_theme_type_pairs = list(get_theme_type_classification(release=release).keys())
+
+    grouped_hierarchy_filter: Optional[dict[str, ResolvedHierarchyFilter]] = None
+    if hierarchy_filter is not None and is_grouped_hierarchy_filter(hierarchy_filter, release):
+        if hierarchy_depth is not None:
+            raise ValueError("Hierarchy depth can't be used with a grouped hierarchy filter.")
+        grouped_hierarchy_filter = {
+            group_name: resolve_hierarchy_filter(
+                cast("HierarchyFilter", group_filter),
+                release=release,
+                theme_type_pairs_scope=classified_theme_type_pairs,
+            )
+            for group_name, group_filter in hierarchy_filter.items()
+        }
+
+    theme_type_pairs, pyarrow_filters, resolved_hierarchy_filter = apply_hierarchy_filter(
+        theme_type_pairs=theme_type_pairs,
+        pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
+        release=release,
+        include_alternate_categories=not places_use_primary_category_only,
+        theme_type_pairs_scope=classified_theme_type_pairs,
+    )
+
     if pyarrow_filters is not None and len(theme_type_pairs) != len(pyarrow_filters):
         raise ValueError("Pyarrow filters length doesn't match length of theme type pairs.")
 
     if isinstance(hierarchy_depth, list) and len(theme_type_pairs) != len(hierarchy_depth):
         raise ValueError("Hierarchy depth list length doesn't match length of theme type pairs.")
-
-    if not release:
-        release = get_newest_release_version()
 
     pyarrow_filters_list = []
     for idx in range(len(theme_type_pairs)):
@@ -796,6 +911,12 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             sort_result=sort_result,
             places_use_primary_category_only=places_use_primary_category_only,
             places_minimal_confidence=places_minimal_confidence,
+            # added only when used, so the paths of other results don't change
+            **(
+                {"hierarchy_filter_groups": sorted(grouped_hierarchy_filter.items())}
+                if grouped_hierarchy_filter is not None
+                else {}
+            ),
         )
 
     result_file_path = Path(result_file_path)
@@ -887,7 +1008,21 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                     if len(theme_type_pairs) == 1:
                         output_path = merged_parquet_path
 
-                    if not hierachy_columns:
+                    if grouped_hierarchy_filter is not None:
+                        _transform_to_hierarchy_groups(
+                            theme=theme_value,
+                            type=type_value,
+                            release_version=release,
+                            parquet_file=downloaded_parquet_file,
+                            output_path=output_path,
+                            compression=compression,
+                            compression_level=compression_level,
+                            row_group_size=row_group_size,
+                            working_directory=tmp_dir_path,
+                            grouped_hierarchy_filter=grouped_hierarchy_filter,
+                            include_alternate_categories=not places_use_primary_category_only,
+                        )
+                    elif not hierachy_columns:
                         _transform_to_wide_form_without_hierarchy(
                             theme=theme_value,
                             type=type_value,
@@ -913,6 +1048,9 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                             working_directory=tmp_dir_path,
                             verbosity_mode=verbosity_mode,
                             places_use_primary_category_only=places_use_primary_category_only,
+                            hierarchy_paths=resolved_hierarchy_filter.get(
+                                (theme_value, type_value)
+                            ),
                         )
 
             if len(theme_type_pairs) > 1:
@@ -998,6 +1136,7 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1020,6 +1159,7 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1042,6 +1182,7 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1063,6 +1204,7 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     include_all_possible_columns: bool = True,
     hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1097,6 +1239,15 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features and wide form columns, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. If provided, only
+            the types from the filter are downloaded. Levels can't be skipped, except for places
+            categories, which are passed as a flat list of names from any taxonomy level and match
+            all their descendants. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single boolean
+            column per group instead of the hierarchy columns. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1133,12 +1284,17 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
         release = get_newest_release_version()
 
     return convert_geometry_to_wide_form_parquet_for_multiple_types(
-        theme_type_pairs=list(get_theme_type_classification(release=release).keys()),
+        theme_type_pairs=(
+            None
+            if hierarchy_filter is not None
+            else list(get_theme_type_classification(release=release).keys())
+        ),
         geometry_filter=geometry_filter,
         release=release,
         include_all_possible_columns=include_all_possible_columns,
         hierarchy_depth=hierarchy_depth,
         pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
         compression=compression,
         compression_level=compression_level,
         row_group_size=row_group_size,
@@ -1378,7 +1534,7 @@ def _combine_multiple_wide_form_files(
         all_select_columns.extend(available_columns)
 
     joined_all_select_columns = ", ".join(
-        f'COALESCE("{col}", False) AS "{col}"' for col in sorted(all_select_columns)
+        f'COALESCE("{col}", False) AS "{col}"' for col in sorted(set(all_select_columns))
     )
     joined_subqueries = " UNION ALL BY NAME ".join(subqueries)
 
