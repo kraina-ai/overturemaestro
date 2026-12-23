@@ -94,31 +94,33 @@ def resolve_hierarchy_filter(
     """
     from overturemaestro.release_index import get_available_theme_type_pairs
 
-    scope = [
-        tuple(pair)
-        for pair in (
-            theme_type_pairs_scope
-            if theme_type_pairs_scope is not None
-            else get_available_theme_type_pairs(release=release)
-        )
-    ]
+    scope = list(
+        theme_type_pairs_scope
+        if theme_type_pairs_scope is not None
+        else get_available_theme_type_pairs(release=release)
+    )
 
     if is_grouped_hierarchy_filter(hierarchy_filter, release):
         filters = list(hierarchy_filter.values())
+        for group_name, group_filter in hierarchy_filter.items():
+            if not isinstance(group_filter, Mapping):
+                raise ValueError(
+                    f"{group_name!r} isn't a theme, so it's used as a group name and must be"
+                    f" a dictionary with a hierarchy filter, got {group_filter!r}."
+                    f" Available themes: {', '.join(sorted(_get_themes(release)))}."
+                )
     else:
         filters = [hierarchy_filter]
 
-    selected: dict[tuple[str, str], Optional[set[tuple[str, ...]]]] = {}
+    selected: dict[tuple[str, str], Optional[dict[tuple[str, ...], None]]] = {}
     for single_filter in filters:
-        if not isinstance(single_filter, Mapping):
-            raise ValueError(f"Hierarchy filter must be a dictionary, got {single_filter!r}.")
         for path in _iter_filter_paths(single_filter, ()):
             for theme_type_pair, hierarchy_path in _resolve_path(path, release, scope):
-                current = selected.get(theme_type_pair, set())
+                current = selected.get(theme_type_pair, {})
                 if hierarchy_path is None or current is None:
                     selected[theme_type_pair] = None
                 else:
-                    current.add(hierarchy_path)
+                    current[hierarchy_path] = None
                     selected[theme_type_pair] = current
 
     if not selected:
@@ -228,7 +230,7 @@ def hierarchy_filter_to_pyarrow_expression(
                 and_,
                 (pc.field(column) == value for column, value in zip(hierarchy_columns, path)),
             )
-            for path in hierarchy_paths
+            for path in sorted(hierarchy_paths)
         ),
     )
 
@@ -265,6 +267,44 @@ def hierarchy_filter_to_sql_condition(
         + ")"
         for path in hierarchy_paths
     )
+
+
+def hierarchy_filter_to_sql_value(
+    theme: str,
+    type: str,
+    hierarchy_paths: Optional[list[tuple[str, ...]]],
+    release: str,
+    include_alternate_categories: bool,
+) -> str:
+    """
+    Translate selected hierarchy paths of a single type into the first matching one in DuckDB.
+
+    The value has the same format as wide form columns, e.g. `transportation|segment|road`. Paths
+    are checked in the order from the filter. Places are matched by the primary category first.
+    """
+    from rq_geo_toolkit.duckdb import sql_escape
+
+    if hierarchy_paths is None:
+        return f"'{theme}|{type}'"
+
+    alternates_passes = [False]
+    if include_alternate_categories and (theme, type) == ("places", "place"):
+        alternates_passes.append(True)
+
+    when_clauses = []
+    for alternates_pass in alternates_passes:
+        for path in hierarchy_paths:
+            condition = hierarchy_filter_to_sql_condition(
+                theme=theme,
+                type=type,
+                hierarchy_paths=[path],
+                release=release,
+                include_alternate_categories=alternates_pass,
+            )
+            value = sql_escape("|".join((theme, type, *path)))
+            when_clauses.append(f"WHEN {condition} THEN '{value}'")
+
+    return f"CASE {' '.join(when_clauses)} END"
 
 
 def filter_wide_column_definitions(
@@ -320,9 +360,10 @@ def _iter_filter_paths(
 
 
 def _resolve_path(
-    path: tuple[str, ...], release: str, scope: list[tuple[str, ...]]
+    path: tuple[str, ...], release: str, scope: list[tuple[str, str]]
 ) -> list[tuple[tuple[str, str], Optional[tuple[str, ...]]]]:
     from overturemaestro.advanced_functions.wide_form import get_theme_type_classification
+    from overturemaestro.release_index import get_available_theme_type_pairs
 
     if not path:
         raise ValueError("Hierarchy filter has to start from a theme.")
@@ -330,13 +371,18 @@ def _resolve_path(
     theme_value, type_value, hierarchy_path = path[0], path[1:2], path[2:]
     theme_pairs = [(th, ty) for th, ty in scope if th == theme_value]
 
+    available_pairs = get_available_theme_type_pairs(release=release)
     if not theme_pairs:
+        if any(theme_value == th for th, _ in available_pairs):
+            raise ValueError(f"{theme_value!r} theme isn't supported in the wide form.")
         raise ValueError(f"{theme_value!r} isn't an available theme in release {release}.")
     if not type_value:
         return [(pair, None) for pair in theme_pairs]
 
     theme_type_pair = (theme_value, type_value[0])
     if theme_type_pair not in theme_pairs:
+        if theme_type_pair in available_pairs:
+            raise ValueError(f"{theme_value}/{type_value[0]} isn't supported in the wide form.")
         raise ValueError(
             f"{type_value[0]!r} isn't an available type of {theme_value} in release {release}."
         )
@@ -376,10 +422,13 @@ def _resolve_path(
     return [(theme_type_pair, hierarchy_path)]
 
 
-def _collapse_paths(paths: set[tuple[str, ...]]) -> list[tuple[str, ...]]:
-    return sorted(
-        path for path in paths if not any(path[:depth] in paths for depth in range(1, len(path)))
-    )
+def _collapse_paths(paths: Iterable[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    unique_paths = dict.fromkeys(paths)  # keeps the order from the filter
+    return [
+        path
+        for path in unique_paths
+        if not any(path[:depth] in unique_paths for depth in range(1, len(path)))
+    ]
 
 
 def _get_selected_categories(

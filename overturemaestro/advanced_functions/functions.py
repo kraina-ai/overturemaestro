@@ -162,7 +162,8 @@ def convert_geometry_to_wide_form_parquet(
             might be all filled with a False value. Defaults to True.
         hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -336,7 +337,8 @@ def convert_geometry_to_wide_form_geodataframe(
             might be all filled with a False value. Defaults to True.
         hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -499,7 +501,8 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -510,8 +513,9 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
             the types from the filter are downloaded. Levels can't be skipped, except for places
             categories, which are passed as a flat list of names from any taxonomy level and match
             all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single boolean
-            column per group instead of the hierarchy columns. Defaults to None.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -670,7 +674,8 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -682,7 +687,8 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
             any taxonomy level and match all their descendants. If theme type pairs are None, they
             are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single boolean column per group instead of the hierarchy columns.
+            has a single text column per group instead of the hierarchy columns, with the first name
+            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
             Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
@@ -851,7 +857,8 @@ def convert_bounding_box_to_wide_form_parquet(
             might be all filled with a False value. Defaults to True.
         hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow
             expression used to filter specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -1022,7 +1029,8 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1033,8 +1041,9 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
             the types from the filter are downloaded. Levels can't be skipped, except for places
             categories, which are passed as a flat list of names from any taxonomy level and match
             all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single boolean
-            column per group instead of the hierarchy columns. Defaults to None.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1201,7 +1210,8 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1213,7 +1223,8 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
             any taxonomy level and match all their descendants. If theme type pairs are None, they
             are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single boolean column per group instead of the hierarchy columns.
+            has a single text column per group instead of the hierarchy columns, with the first name
+            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
             Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
@@ -1381,7 +1392,8 @@ def convert_bounding_box_to_wide_form_geodataframe(
             might be all filled with a False value. Defaults to True.
         hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -1544,7 +1556,8 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1555,8 +1568,9 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
             the types from the filter are downloaded. Levels can't be skipped, except for places
             categories, which are passed as a flat list of names from any taxonomy level and match
             all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single boolean
-            column per group instead of the hierarchy columns. Defaults to None.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1715,7 +1729,8 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1727,7 +1742,8 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
             any taxonomy level and match all their descendants. If theme type pairs are None, they
             are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single boolean column per group instead of the hierarchy columns.
+            has a single text column per group instead of the hierarchy columns, with the first name
+            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
             Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.

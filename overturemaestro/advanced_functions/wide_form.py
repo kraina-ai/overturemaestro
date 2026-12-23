@@ -62,6 +62,7 @@ from overturemaestro.hierarchy_filter import (
     apply_hierarchy_filter,
     filter_wide_column_definitions,
     hierarchy_filter_to_sql_condition,
+    hierarchy_filter_to_sql_value,
     is_grouped_hierarchy_filter,
     resolve_hierarchy_filter,
 )
@@ -233,6 +234,28 @@ def _transform_to_wide_form_without_hierarchy(
     return output_path
 
 
+def _get_hierarchy_filter_columns(
+    theme_type_pairs: list[tuple[str, str]],
+    hierarchy_depth: Optional[Union[int, list[Optional[int]]]],
+    resolved_hierarchy_filter: ResolvedHierarchyFilter,
+) -> dict[tuple[str, str], dict[str, ResolvedHierarchyFilter]]:
+    """Get a single column per selected name, for filtered types without an explicit depth."""
+    result: dict[tuple[str, str], dict[str, ResolvedHierarchyFilter]] = {}
+    for idx, (theme_value, type_value) in enumerate(theme_type_pairs):
+        pair = (theme_value, type_value)
+        depth = hierarchy_depth[idx] if isinstance(hierarchy_depth, list) else hierarchy_depth
+        if depth is not None or pair not in resolved_hierarchy_filter:
+            continue
+
+        paths = resolved_hierarchy_filter[pair]
+        result[pair] = (
+            {"|".join(pair): {pair: None}}
+            if paths is None
+            else {"|".join((*pair, *path)): {pair: [path]} for path in sorted(paths)}
+        )
+    return result
+
+
 def _transform_to_hierarchy_groups(
     theme: str,
     type: str,
@@ -245,9 +268,28 @@ def _transform_to_hierarchy_groups(
     working_directory: Union[str, Path],
     grouped_hierarchy_filter: dict[str, ResolvedHierarchyFilter],
     include_alternate_categories: bool,
+    include_empty_columns: bool,
+    save_matching_names: bool,
 ) -> Path:
+    connection = set_up_duckdb_connection(working_directory)
+
     case_clauses = []
     for group_name, resolved_hierarchy_filter in grouped_hierarchy_filter.items():
+        escaped_group_name = group_name.replace('"', '""')
+
+        if save_matching_names:
+            value = "NULL"
+            if (theme, type) in resolved_hierarchy_filter:
+                value = hierarchy_filter_to_sql_value(
+                    theme=theme,
+                    type=type,
+                    hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
+                    release=release_version,
+                    include_alternate_categories=include_alternate_categories,
+                )
+            case_clauses.append(f'CAST({value} AS VARCHAR) AS "{escaped_group_name}"')
+            continue
+
         condition = "false"
         if (theme, type) in resolved_hierarchy_filter:
             condition = hierarchy_filter_to_sql_condition(
@@ -257,10 +299,17 @@ def _transform_to_hierarchy_groups(
                 release=release_version,
                 include_alternate_categories=include_alternate_categories,
             )
-        escaped_group_name = group_name.replace('"', '""')
-        case_clauses.append(f'COALESCE(({condition}), False) AS "{escaped_group_name}"')
+        if not include_empty_columns:
+            has_any_feature = connection.sql(
+                f"""
+                SELECT COALESCE(bool_or({condition}), False)
+                FROM read_parquet('{parquet_file}', hive_partitioning=false)
+                """
+            ).fetchone()
+            if not has_any_feature or not has_any_feature[0]:
+                continue
 
-    connection = set_up_duckdb_connection(working_directory)
+        case_clauses.append(f'COALESCE(({condition}), False) AS "{escaped_group_name}"')
 
     query = f"""
     COPY (
@@ -810,7 +859,8 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -822,7 +872,8 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             any taxonomy level and match all their descendants. If theme type pairs are None, they
             are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single boolean column per group instead of the hierarchy columns.
+            has a single text column per group instead of the hierarchy columns, with the first name
+            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
             Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
@@ -889,6 +940,15 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     if isinstance(hierarchy_depth, list) and len(theme_type_pairs) != len(hierarchy_depth):
         raise ValueError("Hierarchy depth list length doesn't match length of theme type pairs.")
 
+    # columns ending at the names from the filter, for types without an explicit depth
+    filter_columns = (
+        {}
+        if grouped_hierarchy_filter is not None
+        else _get_hierarchy_filter_columns(
+            theme_type_pairs, hierarchy_depth, resolved_hierarchy_filter
+        )
+    )
+
     pyarrow_filters_list = []
     for idx in range(len(theme_type_pairs)):
         _pyarrow_filter = pyarrow_filters[idx] if pyarrow_filters else None
@@ -913,8 +973,13 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             places_minimal_confidence=places_minimal_confidence,
             # added only when used, so the paths of other results don't change
             **(
-                {"hierarchy_filter_groups": sorted(grouped_hierarchy_filter.items())}
+                {"hierarchy_filter_group_names": sorted(grouped_hierarchy_filter.items())}
                 if grouped_hierarchy_filter is not None
+                else {}
+            ),
+            **(
+                {"hierarchy_filter_columns": sorted(filter_columns.items())}
+                if filter_columns
                 else {}
             ),
         )
@@ -1008,7 +1073,13 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                     if len(theme_type_pairs) == 1:
                         output_path = merged_parquet_path
 
-                    if grouped_hierarchy_filter is not None:
+                    column_groups = (
+                        grouped_hierarchy_filter
+                        if grouped_hierarchy_filter is not None
+                        else filter_columns.get((theme_value, type_value))
+                    )
+
+                    if column_groups is not None:
                         _transform_to_hierarchy_groups(
                             theme=theme_value,
                             type=type_value,
@@ -1019,8 +1090,12 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                             compression_level=compression_level,
                             row_group_size=row_group_size,
                             working_directory=tmp_dir_path,
-                            grouped_hierarchy_filter=grouped_hierarchy_filter,
+                            grouped_hierarchy_filter=column_groups,
                             include_alternate_categories=not places_use_primary_category_only,
+                            include_empty_columns=(
+                                grouped_hierarchy_filter is not None or include_all_possible_columns
+                            ),
+                            save_matching_names=grouped_hierarchy_filter is not None,
                         )
                     elif not hierachy_columns:
                         _transform_to_wide_form_without_hierarchy(
@@ -1066,6 +1141,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                         compression_level=compression_level,
                         row_group_size=row_group_size,
                         working_directory=tmp_dir_path,
+                        fill_missing_with_false=grouped_hierarchy_filter is None,
                     )
             else:
                 skip_step("Joining results to a single file")
@@ -1077,9 +1153,12 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                     display.bar("Sorting result file by geometry", total_rows, step="major") as bar,
                 ):
                     columns = pq.read_schema(merged_parquet_path).names
-                    value_columns = [
-                        col for col in columns if col not in (INDEX_COLUMN, GEOMETRY_COLUMN)
-                    ]
+                    # only boolean columns can be packed, group columns with text are kept as is
+                    value_columns = (
+                        [col for col in columns if col not in (INDEX_COLUMN, GEOMETRY_COLUMN)]
+                        if grouped_hierarchy_filter is None
+                        else None
+                    )
 
                     compressed_parquet_path = tmp_dir_path / "_compressed.parquet"
                     _compress_value_columns(
@@ -1235,7 +1314,8 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
         hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            available columns, or a single column per name selected in the hierarchy filter.
+            Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1246,8 +1326,9 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
             the types from the filter are downloaded. Levels can't be skipped, except for places
             categories, which are passed as a flat list of names from any taxonomy level and match
             all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single boolean
-            column per group instead of the hierarchy columns. Defaults to None.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1507,6 +1588,7 @@ def _combine_multiple_wide_form_files(
     compression_level: int,
     row_group_size: int,
     working_directory: Union[str, Path],
+    fill_missing_with_false: bool = True,
 ) -> None:
     import pyarrow.parquet as pq
 
@@ -1534,7 +1616,8 @@ def _combine_multiple_wide_form_files(
         all_select_columns.extend(available_columns)
 
     joined_all_select_columns = ", ".join(
-        f'COALESCE("{col}", False) AS "{col}"' for col in sorted(set(all_select_columns))
+        f'COALESCE("{col}", False) AS "{col}"' if fill_missing_with_false else f'"{col}"'
+        for col in sorted(set(all_select_columns))
     )
     joined_subqueries = " UNION ALL BY NAME ".join(subqueries)
 
@@ -1888,24 +1971,29 @@ def _get_wide_form_release_index_file_name(theme_value: str, type_value: str) ->
 
 
 def _compress_value_columns(
-    input_file: Path, output_file: Path, value_columns: list[str], working_directory: Path
+    input_file: Path, output_file: Path, value_columns: Optional[list[str]], working_directory: Path
 ) -> None:
     connection = set_up_duckdb_connection(working_directory)
 
-    case_clauses = ", ".join(
-        f'CASE WHEN "{column}" THEN {column_idx} ELSE NULL END'
-        for column_idx, column in enumerate(value_columns)
-    )
-
-    relation = connection.sql(
-        f"""
-        SELECT
+    if value_columns is None:
+        select_clauses = "*"
+    else:
+        case_clauses = ", ".join(
+            f'CASE WHEN "{column}" THEN {column_idx} ELSE NULL END'
+            for column_idx, column in enumerate(value_columns)
+        )
+        select_clauses = f"""
             {INDEX_COLUMN},
             {GEOMETRY_COLUMN},
             [
                 idx FOR idx IN [{case_clauses}]
                 IF idx IS NOT NULL
             ] AS column_indexes
+        """
+
+    relation = connection.sql(
+        f"""
+        SELECT {select_clauses}
         FROM read_parquet('{input_file}', hive_partitioning=false)
         """
     )
@@ -1916,23 +2004,29 @@ def _compress_value_columns(
 def _decompress_value_columns(
     input_file: Path,
     output_file: Path,
-    value_columns: list[str],
+    value_columns: Optional[list[str]],
     working_directory: Path,
     compression: str,
     compression_level: int,
     row_group_size: int,
     verbosity_mode: VERBOSITY_MODE,
 ) -> None:
-    select_clauses = ", ".join(
-        f'{column_idx} IN column_indexes AS "{column}"'
-        for column_idx, column in enumerate(value_columns)
-    )
+    if value_columns is None:
+        select_clauses = "*"
+    else:
+        select_clauses = ", ".join(
+            [
+                INDEX_COLUMN,
+                GEOMETRY_COLUMN,
+                *(
+                    f'{column_idx} IN column_indexes AS "{column}"'
+                    for column_idx, column in enumerate(value_columns)
+                ),
+            ]
+        )
 
     query = f"""
-    SELECT
-        {INDEX_COLUMN},
-        {GEOMETRY_COLUMN},
-        {select_clauses}
+    SELECT {select_clauses}
     FROM read_parquet('{input_file}', hive_partitioning=false)
     """
 

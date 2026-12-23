@@ -1,7 +1,9 @@
 """Tests for the hierarchy filter."""
 
+from operator import itemgetter
 from typing import Any
 
+import duckdb
 import pyarrow as pa
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
@@ -21,6 +23,7 @@ from overturemaestro.functions import (
 from overturemaestro.hierarchy_filter import (
     _get_category_paths,
     hierarchy_filter_to_pyarrow_expression,
+    hierarchy_filter_to_sql_value,
     resolve_hierarchy_filter,
 )
 from tests.conftest import TEST_RELEASE_VERSION
@@ -148,6 +151,18 @@ def test_places_expression(include_alternate_categories: bool, expected_ids: lis
     assert ds.dataset(table).to_table(filter=expression)["id"].to_pylist() == expected_ids
 
 
+@P.parameters("hierarchy_filter")  # type: ignore
+@P.case("Theme", {"divisions": True, "base": "water"})  # type: ignore
+@P.case("Theme in a group", {"group": {"divisions": True}})  # type: ignore
+@P.case("Type", {"base": "bathymetry"})  # type: ignore
+def test_wide_form_unsupported_type(hierarchy_filter: Any) -> None:
+    """Test if types available only in the raw form raise a readable error in the wide form."""
+    with pytest.raises(ValueError, match="isn't supported in the wide form"):
+        convert_geometry_to_wide_form_parquet_for_all_types(
+            GEOMETRY, release=TEST_RELEASE_VERSION, hierarchy_filter=hierarchy_filter
+        )
+
+
 def test_raw_filter_matches_manual_filtering(test_release_version: str) -> None:
     """Test if the filtered data is the same as the data filtered manually."""
     all_segments = convert_geometry_to_geodataframe(
@@ -177,7 +192,7 @@ def test_raw_places_filter_selects_descendants(test_release_version: str) -> Non
         release=test_release_version,
         hierarchy_filter=["food_and_drink"],
     )
-    primary_categories = set(places["taxonomy"].apply(lambda taxonomy: taxonomy["primary"]))
+    primary_categories = set(places["taxonomy"].apply(itemgetter("primary")))
 
     assert len(primary_categories) > 1
     assert primary_categories.issubset(_descendant_categories("food_and_drink"))
@@ -189,7 +204,7 @@ def test_raw_theme_type_pairs_from_filter(test_release_version: str) -> None:
         None,
         GEOMETRY,
         release=test_release_version,
-        hierarchy_filter={**BIG_ROADS, "base": {"water": True}},
+        hierarchy_filter=BIG_ROADS | {"base": {"water": True}},
     )
 
     assert [path.parts[-3:-1] for path in result_paths] == [
@@ -236,7 +251,8 @@ def test_wide_form_columns_are_filtered(test_release_version: str) -> None:
                 theme_type_pairs,
                 GEOMETRY,
                 release=test_release_version,
-                hierarchy_filter={**BIG_ROADS, "base": {"infrastructure": ["bridge"]}},
+                hierarchy_depth=[3, 2],
+                hierarchy_filter=BIG_ROADS | {"base": {"infrastructure": ["bridge"]}},
             )
         )
         .read()
@@ -298,14 +314,82 @@ def test_wide_form_single_type_places(test_release_version: str) -> None:
 
     for df in (with_alternates, primary_only):
         value_columns = [c for c in df.columns if c not in ("id", "geometry")]
-        assert all(c.startswith("places|place|food_and_drink|restaurant") for c in value_columns)
+        assert value_columns == ["places|place|food_and_drink|restaurant"]
         assert df[value_columns].any(axis=1).all()
 
     assert set(primary_only["id"]).issubset(with_alternates["id"])
 
 
+def test_wide_form_depth_from_filter(test_release_version: str) -> None:
+    """Test if columns end at the selected names, with mixed depths within a single type."""
+    # same file name parameters without the filter, so the results can't share the cache
+    whole_type_path = convert_geometry_to_wide_form_parquet(
+        "base", "water", GEOMETRY, release=test_release_version
+    )
+    filtered_path = convert_geometry_to_wide_form_parquet(
+        "base", "water", GEOMETRY, release=test_release_version, hierarchy_filter=True
+    )
+    assert whole_type_path != filtered_path
+    assert pq.ParquetFile(filtered_path).schema_arrow.names == ["id", "geometry", "base|water"]
+
+    def _load(**kwargs: Any) -> Any:
+        path = convert_geometry_to_wide_form_parquet_for_all_types(
+            GEOMETRY,
+            release=test_release_version,
+            hierarchy_filter={
+                "base": {"water": True, "infrastructure": ["bridge", "aerialway"]},
+                "transportation": {"segment": ["rail", {"road": ["primary", "secondary"]}]},
+                "places": {"place": ["food_and_drink", "hotel"]},
+            },
+            **kwargs,
+        )
+        return pq.ParquetFile(path).read().to_pandas().set_index("id").drop(columns="geometry")
+
+    result_df = _load()
+    assert list(result_df.columns) == [
+        "base|infrastructure|aerialway",
+        "base|infrastructure|bridge",
+        "base|water",
+        "places|place|food_and_drink",
+        "places|place|lodging|hotel",
+        "transportation|segment|rail",
+        "transportation|segment|road|primary",
+        "transportation|segment|road|secondary",
+    ]
+    assert result_df.any(axis=1).all()
+
+    # every column is a union of the full depth columns below it
+    full_df = _load(hierarchy_depth=6).loc[result_df.index]
+    for column in result_df.columns:
+        children = [c for c in full_df.columns if c == column or c.startswith(f"{column}|")]
+        assert result_df[column].equals(full_df[children].any(axis=1)), column
+
+    # only columns without any feature are removed
+    pruned_df = _load(include_all_possible_columns=False)
+    assert not result_df["base|infrastructure|aerialway"].any()
+    assert list(pruned_df.columns) == [c for c in result_df.columns if result_df[c].any()]
+
+
+def test_wide_form_depth_list_with_filter(test_release_version: str) -> None:
+    """Test if an explicit depth is used only for its type and others follow the filter."""
+    path = convert_geometry_to_wide_form_parquet_for_multiple_types(
+        [("transportation", "segment"), ("base", "infrastructure"), ("base", "water")],
+        GEOMETRY,
+        release=test_release_version,
+        hierarchy_depth=[1, None, 0],
+        hierarchy_filter=BIG_ROADS | {"base": {"infrastructure": ["bridge"]}},
+    )
+    assert pq.ParquetFile(path).schema_arrow.names == [
+        "id",
+        "geometry",
+        "base|infrastructure|bridge",
+        "base|water",
+        "transportation|segment|road",
+    ]
+
+
 def test_wide_form_groups(test_release_version: str) -> None:
-    """Test if groups are saved as single columns, downloaded once and can overlap."""
+    """Test if groups are saved as columns with matching names and can overlap."""
     result_df = (
         pq.ParquetFile(
             convert_geometry_to_wide_form_parquet_for_all_types(
@@ -314,19 +398,75 @@ def test_wide_form_groups(test_release_version: str) -> None:
                 hierarchy_filter={
                     "food": {"places": {"place": ["food_and_drink"]}},
                     "restaurants": {"places": {"place": ["restaurant"]}},
-                    "big roads": BIG_ROADS,
+                    "mixed": BIG_ROADS | {"base": {"water": True}},
                 },
             )
         )
         .read()
         .to_pandas()
     )
+    groups = ["food", "mixed", "restaurants"]
 
-    assert list(result_df.columns) == ["id", "geometry", "big roads", "food", "restaurants"]
-    assert result_df[["big roads", "food", "restaurants"]].sum().gt(0).all()
-    assert result_df[["big roads", "food", "restaurants"]].any(axis=1).all()
-    assert (result_df["food"] | ~result_df["restaurants"]).all()
-    assert not (result_df["food"] & result_df["big roads"]).any()
+    assert list(result_df.columns) == ["id", "geometry", *groups]
+    assert result_df[groups].notna().any(axis=1).all()
+    assert {group: set(result_df[group].dropna()) for group in groups} == {
+        "food": {"places|place|food_and_drink"},
+        "mixed": {
+            "base|water",
+            "transportation|segment|road|primary",
+            "transportation|segment|road|secondary",
+        },
+        "restaurants": {"places|place|food_and_drink|restaurant"},
+    }
+    assert (result_df["food"].notna() | result_df["restaurants"].isna()).all()
+    assert not (result_df["food"].notna() & result_df["mixed"].notna()).any()
+
+
+def test_wide_form_single_type_group(test_release_version: str) -> None:
+    """Test if a group without any feature is saved as an empty text column."""
+    path = convert_geometry_to_wide_form_parquet(
+        "base", "infrastructure", GEOMETRY, release=test_release_version, hierarchy_filter="bridge"
+    )
+    assert pq.ParquetFile(path).metadata.num_rows > 0
+
+    path = convert_geometry_to_wide_form_parquet_for_all_types(
+        GEOMETRY,
+        release=test_release_version,
+        hierarchy_filter={
+            "bridges": {"base": {"infrastructure": "bridge"}},
+            "aerialways": {"base": {"infrastructure": "aerialway"}},
+        },
+    )
+    result_df = pq.ParquetFile(path).read().to_pandas()
+    assert set(result_df["bridges"]) == {"base|infrastructure|bridge"}
+    assert result_df["aerialways"].isna().all()
+    assert pq.ParquetFile(path).schema_arrow.field("aerialways").type == pa.string()
+
+
+@P.parameters("include_alternate_categories", "expected")  # type: ignore
+@P.case("Primary only", False, ["bar", "restaurant", None, None])  # type: ignore
+@P.case("With alternates", True, ["bar", "restaurant", "restaurant", None])  # type: ignore
+def test_first_matching_name(include_alternate_categories: bool, expected: list[Any]) -> None:
+    """Test if the primary category goes first, then the order of names from the filter."""
+    places = pa.table(  # noqa: F841
+        {
+            "taxonomy": [
+                {"primary": "bar", "alternates": ["restaurant"]},
+                {"primary": "pizza_restaurant", "alternates": ["bar"]},
+                {"primary": "museum", "alternates": ["bar", "restaurant"]},
+                {"primary": "museum", "alternates": None},
+            ]
+        }
+    )
+    paths = resolve_hierarchy_filter(
+        {"group": {"places": {"place": ["restaurant", "bar"]}}}, release=TEST_RELEASE_VERSION
+    )[("places", "place")]
+    value = hierarchy_filter_to_sql_value(
+        "places", "place", paths, TEST_RELEASE_VERSION, include_alternate_categories
+    )
+    result = duckdb.sql(f"SELECT {value} AS name FROM places").fetchall()
+
+    assert [name and name.split("|")[-1] for (name,) in result] == expected
 
 
 def test_wide_form_groups_with_hierarchy_depth() -> None:
