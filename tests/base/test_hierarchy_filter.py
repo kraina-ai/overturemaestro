@@ -5,6 +5,7 @@ from typing import Any
 
 import duckdb
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 import pytest
@@ -16,6 +17,7 @@ from overturemaestro.advanced_functions import (
     convert_geometry_to_wide_form_parquet_for_all_types,
     convert_geometry_to_wide_form_parquet_for_multiple_types,
 )
+from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
 from overturemaestro.functions import (
     convert_geometry_to_geodataframe,
     convert_geometry_to_parquet_for_multiple_types,
@@ -359,7 +361,8 @@ def test_wide_form_depth_from_filter(test_release_version: str) -> None:
     assert result_df.any(axis=1).all()
 
     # every column is a union of the full depth columns below it
-    full_df = _load(hierarchy_depth=6).loc[result_df.index]
+    full_df = _load(hierarchy_depth=None).loc[result_df.index]
+    assert len(full_df.columns) > len(result_df.columns)
     for column in result_df.columns:
         children = [c for c in full_df.columns if c == column or c.startswith(f"{column}|")]
         assert result_df[column].equals(full_df[children].any(axis=1)), column
@@ -376,7 +379,7 @@ def test_wide_form_depth_list_with_filter(test_release_version: str) -> None:
         [("transportation", "segment"), ("base", "infrastructure"), ("base", "water")],
         GEOMETRY,
         release=test_release_version,
-        hierarchy_depth=[1, None, 0],
+        hierarchy_depth=[1, "auto", 0],
         hierarchy_filter=BIG_ROADS | {"base": {"infrastructure": ["bridge"]}},
     )
     assert pq.ParquetFile(path).schema_arrow.names == [
@@ -469,12 +472,68 @@ def test_first_matching_name(include_alternate_categories: bool, expected: list[
     assert [name and name.split("|")[-1] for (name,) in result] == expected
 
 
-def test_wide_form_groups_with_hierarchy_depth() -> None:
+def test_wide_form_default_depth_without_filter(test_release_version: str) -> None:
+    """Test if the automatic depth without a filter is the same as all available columns."""
+    paths = {
+        convert_geometry_to_wide_form_parquet(
+            "base", "infrastructure", GEOMETRY, release=test_release_version, **kwargs
+        )
+        for kwargs in ({}, {"hierarchy_depth": "auto"}, {"hierarchy_depth": None})
+    }
+    assert len(paths) == 1
+    assert pq.ParquetFile(paths.pop()).schema_arrow.names[2:] == get_all_possible_column_names(
+        release=test_release_version, theme="base", type="infrastructure"
+    )
+
+
+@P.parameters("hierarchy_depth")  # type: ignore
+@P.case("All columns", None)  # type: ignore
+@P.case("Number", 2)  # type: ignore
+def test_wide_form_filter_does_not_share_cache(
+    hierarchy_depth: Any, test_release_version: str
+) -> None:
+    """Test if an equivalent pyarrow filter, which keeps all columns, has a separate result."""
+    kwargs: dict[str, Any] = {"release": test_release_version, "hierarchy_depth": hierarchy_depth}
+    pyarrow_path = convert_geometry_to_wide_form_parquet(
+        "base",
+        "infrastructure",
+        GEOMETRY,
+        pyarrow_filters=pc.field("subtype") == "bridge",
+        **kwargs,
+    )
+    hierarchy_path = convert_geometry_to_wide_form_parquet(
+        "base", "infrastructure", GEOMETRY, hierarchy_filter="bridge", **kwargs
+    )
+    pyarrow_columns = pq.ParquetFile(pyarrow_path).schema_arrow.names[2:]
+    hierarchy_columns = pq.ParquetFile(hierarchy_path).schema_arrow.names[2:]
+
+    assert hierarchy_columns == [
+        c for c in pyarrow_columns if c.startswith("base|infrastructure|bridge")
+    ]
+    assert len(hierarchy_columns) < len(pyarrow_columns)
+
+
+def test_wide_form_wrong_depth() -> None:
+    """Test if an unknown depth name raises an error."""
+    with pytest.raises(ValueError, match="must be a number, 'auto' or None"):
+        convert_geometry_to_wide_form_parquet(
+            "base",
+            "water",
+            GEOMETRY,
+            release=TEST_RELEASE_VERSION,
+            hierarchy_depth="all",  # type: ignore[call-overload]
+        )
+
+
+@P.parameters("hierarchy_depth")  # type: ignore
+@P.case("Number", 1)  # type: ignore
+@P.case("All columns", None)  # type: ignore
+def test_wide_form_groups_with_hierarchy_depth(hierarchy_depth: Any) -> None:
     """Test if hierarchy depth can't be used with groups."""
     with pytest.raises(ValueError, match="Hierarchy depth"):
         convert_geometry_to_wide_form_parquet_for_all_types(
             GEOMETRY,
             release=TEST_RELEASE_VERSION,
-            hierarchy_depth=1,
+            hierarchy_depth=hierarchy_depth,
             hierarchy_filter={"roads": BIG_ROADS},
         )

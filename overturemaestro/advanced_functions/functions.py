@@ -18,6 +18,7 @@ from overturemaestro._constants import (
 )
 from overturemaestro._rich_progress import VERBOSITY_MODE
 from overturemaestro.advanced_functions.wide_form import (
+    HierarchyDepth,
     convert_geometry_to_wide_form_parquet_for_all_types,
     convert_geometry_to_wide_form_parquet_for_multiple_types,
 )
@@ -54,7 +55,7 @@ def convert_geometry_to_wide_form_parquet(
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -79,7 +80,7 @@ def convert_geometry_to_wide_form_parquet(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -104,7 +105,7 @@ def convert_geometry_to_wide_form_parquet(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -128,7 +129,7 @@ def convert_geometry_to_wide_form_parquet(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -160,10 +161,11 @@ def convert_geometry_to_wide_form_parquet(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
-            columns should be used to generate the wide form of the data. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+        hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
+            columns should be used to generate the wide form of the data. If "auto", will use
+            a single column per name selected in the hierarchy filter, or all available columns
+            without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -233,7 +235,7 @@ def convert_geometry_to_wide_form_geodataframe(
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -257,7 +259,7 @@ def convert_geometry_to_wide_form_geodataframe(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -281,7 +283,7 @@ def convert_geometry_to_wide_form_geodataframe(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -304,7 +306,7 @@ def convert_geometry_to_wide_form_geodataframe(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -335,10 +337,11 @@ def convert_geometry_to_wide_form_geodataframe(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
-            columns should be used to generate the wide form of the data. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+        hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
+            columns should be used to generate the wide form of the data. If "auto", will use
+            a single column per name selected in the hierarchy filter, or all available columns
+            without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -404,7 +407,7 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -426,7 +429,7 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -448,7 +451,7 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -469,7 +472,7 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -498,11 +501,12 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -572,7 +576,7 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -595,7 +599,7 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -618,7 +622,7 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -640,7 +644,7 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -671,11 +675,12 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -748,7 +753,7 @@ def convert_bounding_box_to_wide_form_parquet(
     bbox: tuple[float, float, float, float],
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -773,7 +778,7 @@ def convert_bounding_box_to_wide_form_parquet(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -798,7 +803,7 @@ def convert_bounding_box_to_wide_form_parquet(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -822,7 +827,7 @@ def convert_bounding_box_to_wide_form_parquet(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -855,10 +860,11 @@ def convert_bounding_box_to_wide_form_parquet(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
-            columns should be used to generate the wide form of the data. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+        hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
+            columns should be used to generate the wide form of the data. If "auto", will use
+            a single column per name selected in the hierarchy filter, or all available columns
+            without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow
             expression used to filter specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -927,7 +933,7 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
     bbox: tuple[float, float, float, float],
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -950,7 +956,7 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -973,7 +979,7 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -995,7 +1001,7 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1026,11 +1032,12 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1103,7 +1110,7 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
     bbox: tuple[float, float, float, float],
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1127,7 +1134,7 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1151,7 +1158,7 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1174,7 +1181,7 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1207,11 +1214,12 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1287,7 +1295,7 @@ def convert_bounding_box_to_wide_form_geodataframe(
     bbox: tuple[float, float, float, float],
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1311,7 +1319,7 @@ def convert_bounding_box_to_wide_form_geodataframe(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1335,7 +1343,7 @@ def convert_bounding_box_to_wide_form_geodataframe(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1358,7 +1366,7 @@ def convert_bounding_box_to_wide_form_geodataframe(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[int] = None,
+    hierarchy_depth: HierarchyDepth = "auto",
     pyarrow_filters: Optional[PYARROW_FILTER] = None,
     hierarchy_filter: Optional[HierarchyFilterValue] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1390,10 +1398,11 @@ def convert_bounding_box_to_wide_form_geodataframe(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[int], optional): Depth used to calculate how many hierarchy
-            columns should be used to generate the wide form of the data. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+        hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
+            columns should be used to generate the wide form of the data. If "auto", will use
+            a single column per name selected in the hierarchy filter, or all available columns
+            without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
@@ -1458,7 +1467,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
     bbox: tuple[float, float, float, float],
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1480,7 +1489,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1502,7 +1511,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1523,7 +1532,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1553,11 +1562,12 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1626,7 +1636,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
     bbox: tuple[float, float, float, float],
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1649,7 +1659,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1672,7 +1682,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1694,7 +1704,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -1726,11 +1736,12 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns, or a single column per name selected in the hierarchy filter.
-            Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
