@@ -99,7 +99,16 @@ def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
     {"base": True, "group": {"buildings": True}},
     "either all themes or all group names",
 )  # type: ignore
-@P.case("Group without dict", {"group": True}, "must be a dictionary")  # type: ignore
+@P.case("Group without dict", {"group": True}, "'group' isn't a theme.*must be a dictionary")  # type: ignore
+@P.case("Mistyped theme", {"bse": {"water": True}}, "'bse' isn't a theme.*'water' inside it")  # type: ignore
+@P.case(
+    "Mistyped theme in a group",
+    {"group": {"base": True, "place": True}},
+    "'group' isn't a theme.*'place' inside it",
+)  # type: ignore
+@P.case("List", ["base"], "must be a dictionary starting from a theme")  # type: ignore
+@P.case("Text", "base", "must be a dictionary starting from a theme")  # type: ignore
+@P.case("True", True, "must be a dictionary starting from a theme")  # type: ignore
 @P.case("Skipped level", {"transportation": {"segment": ["primary"]}}, "isn't under")  # type: ignore
 @P.case("Wrong parent", {"base": {"water": ["primary"]}}, "isn't under")  # type: ignore
 @P.case(
@@ -117,6 +126,20 @@ def test_wrong_hierarchy_filter(hierarchy_filter: Any, message: str) -> None:
     """Test if a wrong filter raises a readable error."""
     with pytest.raises(ValueError, match=message):
         resolve_hierarchy_filter(hierarchy_filter, release=TEST_RELEASE_VERSION)
+
+
+@P.parameters("hierarchy_filter", "message")  # type: ignore
+@P.case("List", ["base"], "must be a dictionary starting from a theme")  # type: ignore
+@P.case("Mistyped theme", {"bse": True}, "'bse' isn't a theme.*must be a dictionary")  # type: ignore
+@P.case(
+    "Mistyped theme with types", {"bse": {"water": True}}, "'bse' isn't a theme.*'water' inside it"
+)  # type: ignore
+def test_wide_form_wrong_hierarchy_filter(hierarchy_filter: Any, message: str) -> None:
+    """Test if the wide form, which resolves groups separately, raises the same errors."""
+    with pytest.raises(ValueError, match=message):
+        convert_geometry_to_wide_form_parquet_for_all_types(
+            GEOMETRY, release=TEST_RELEASE_VERSION, hierarchy_filter=hierarchy_filter
+        )
 
 
 @P.parameters("include_alternate_categories", "expected_ids")  # type: ignore

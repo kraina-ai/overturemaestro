@@ -65,19 +65,43 @@ PLACES_ALTERNATE_CATEGORIES_FIELD = ("taxonomy", "alternates")
 def is_grouped_hierarchy_filter(
     hierarchy_filter: Union[HierarchyFilter, GroupedHierarchyFilter], release: str
 ) -> bool:
-    """Check whether the filter has named groups instead of themes on the first level."""
+    """
+    Check whether the filter has named groups instead of themes on the first level.
+
+    Raises an error if the filter doesn't start from themes, directly or inside the groups.
+    """
+    if not isinstance(hierarchy_filter, Mapping):
+        raise ValueError(
+            "Hierarchy filter must be a dictionary starting from a theme,"
+            f" e.g. {{'base': {{'water': True}}}}, got {hierarchy_filter!r}."
+        )
+
     themes = _get_themes(release)
+    available_themes = f"Available themes: {', '.join(sorted(themes))}."
     keys_are_themes = [key in themes for key in hierarchy_filter.keys()]
 
     if all(keys_are_themes):
         return False
-    if not any(keys_are_themes):
-        return True
+    if any(keys_are_themes):
+        raise ValueError(
+            "Hierarchy filter keys must be either all themes or all group names."
+            f" {available_themes}"
+        )
 
-    raise ValueError(
-        "Hierarchy filter keys must be either all themes or all group names."
-        f" Available themes: {', '.join(sorted(themes))}."
-    )
+    for group_name, group_filter in hierarchy_filter.items():
+        if not isinstance(group_filter, Mapping):
+            raise ValueError(
+                f"{group_name!r} isn't a theme, so it's used as a group name and must be"
+                f" a dictionary with a hierarchy filter, got {group_filter!r}. {available_themes}"
+            )
+        for key in group_filter.keys():
+            if key not in themes:
+                raise ValueError(
+                    f"{group_name!r} isn't a theme, so it's used as a group name,"
+                    f" but {key!r} inside it isn't a theme either. {available_themes}"
+                )
+
+    return True
 
 
 def resolve_hierarchy_filter(
@@ -102,13 +126,6 @@ def resolve_hierarchy_filter(
 
     if is_grouped_hierarchy_filter(hierarchy_filter, release):
         filters = list(hierarchy_filter.values())
-        for group_name, group_filter in hierarchy_filter.items():
-            if not isinstance(group_filter, Mapping):
-                raise ValueError(
-                    f"{group_name!r} isn't a theme, so it's used as a group name and must be"
-                    f" a dictionary with a hierarchy filter, got {group_filter!r}."
-                    f" Available themes: {', '.join(sorted(_get_themes(release)))}."
-                )
     else:
         filters = [hierarchy_filter]
 
@@ -365,17 +382,13 @@ def _resolve_path(
     from overturemaestro.advanced_functions.wide_form import get_theme_type_classification
     from overturemaestro.release_index import get_available_theme_type_pairs
 
-    if not path:
-        raise ValueError("Hierarchy filter has to start from a theme.")
-
     theme_value, type_value, hierarchy_path = path[0], path[1:2], path[2:]
     theme_pairs = [(th, ty) for th, ty in scope if th == theme_value]
 
     available_pairs = get_available_theme_type_pairs(release=release)
+    # themes are already validated, so only the scope can exclude them
     if not theme_pairs:
-        if any(theme_value == th for th, _ in available_pairs):
-            raise ValueError(f"{theme_value!r} theme isn't supported in the wide form.")
-        raise ValueError(f"{theme_value!r} isn't an available theme in release {release}.")
+        raise ValueError(f"{theme_value!r} theme isn't supported in the wide form.")
     if not type_value:
         return [(pair, None) for pair in theme_pairs]
 
