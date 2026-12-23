@@ -425,6 +425,47 @@ def test_wide_form_groups(test_release_version: str) -> None:
     assert not (result_df["food"].notna() & result_df["mixed"].notna()).any()
 
 
+def test_wide_form_groups_skip_unused_types(test_release_version: str) -> None:
+    """Test if given types missing in all groups don't add features without any value."""
+    result_df = (
+        pq.ParquetFile(
+            convert_geometry_to_wide_form_parquet_for_multiple_types(
+                [("base", "water"), ("base", "infrastructure"), ("transportation", "segment")],
+                GEOMETRY,
+                release=test_release_version,
+                pyarrow_filters=[None, pc.field("class") == "bridge", None],
+                # quotes have to be escaped in every query
+                hierarchy_filter={
+                    'my "bridges"': {"base": {"infrastructure": "bridge"}},
+                    "roads": BIG_ROADS,
+                },
+            )
+        )
+        .read()
+        .to_pandas()
+        .set_index("id")
+        .drop(columns="geometry")
+    )
+    assert list(result_df.columns) == ['my "bridges"', "roads"]
+    assert result_df.notna().any().all()
+    assert result_df.notna().any(axis=1).all()
+
+
+@P.parameters("group_names")  # type: ignore
+@P.case("Index", ["id"])  # type: ignore
+@P.case("Geometry", ["Geometry"])  # type: ignore
+@P.case("Letter case", ["food", "Food"])  # type: ignore
+@P.case("Empty", [""])  # type: ignore
+def test_wide_form_wrong_group_names(group_names: list[str]) -> None:
+    """Test if group names that can't be used as columns raise an error."""
+    with pytest.raises(ValueError, match="can't be used as a group name"):
+        convert_geometry_to_wide_form_parquet_for_all_types(
+            GEOMETRY,
+            release=TEST_RELEASE_VERSION,
+            hierarchy_filter={name: {"base": "water"} for name in group_names},
+        )
+
+
 def test_wide_form_single_type_group(test_release_version: str) -> None:
     """Test if a group without any feature is saved as an empty text column."""
     path = convert_geometry_to_wide_form_parquet(
@@ -511,6 +552,37 @@ def test_wide_form_filter_does_not_share_cache(
         c for c in pyarrow_columns if c.startswith("base|infrastructure|bridge")
     ]
     assert len(hierarchy_columns) < len(pyarrow_columns)
+
+
+def test_wide_form_without_empty_columns(test_release_version: str) -> None:
+    """Test if only names with any feature are kept without all possible columns."""
+    subtypes = sorted(
+        {
+            column.split("|")[2]
+            for column in get_all_possible_column_names(
+                release=test_release_version, theme="base", type="infrastructure"
+            )
+        }
+    )
+    all_df, used_df = (
+        pq.ParquetFile(
+            convert_geometry_to_wide_form_parquet(
+                "base",
+                "infrastructure",
+                GEOMETRY,
+                release=test_release_version,
+                hierarchy_filter=subtypes,
+                include_all_possible_columns=include_all_possible_columns,
+            )
+        )
+        .read()
+        .to_pandas()
+        .drop(columns=["id", "geometry"])
+        for include_all_possible_columns in (True, False)
+    )
+    assert len(all_df.columns) == len(subtypes)
+    assert list(used_df.columns) == [column for column in all_df if all_df[column].any()]
+    assert 0 < len(used_df.columns) < len(subtypes)
 
 
 def test_wide_form_wrong_depth() -> None:

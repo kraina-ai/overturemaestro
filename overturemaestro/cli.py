@@ -351,12 +351,17 @@ class HierarchyFilterJsonParser:
 
     def convert(self, value, param=None, ctx=None):  # type: ignore
         """Convert parameter value."""
-        if not value:
+        if value is None:
             return None
         try:
-            return json.loads(value)
+            hierarchy_filter = json.loads(value)
         except Exception:
-            raise typer.BadParameter(f"Cannot parse provided hierarchy filter: {value}") from None
+            raise typer.BadParameter(f"Cannot parse provided hierarchy filter: {value!r}") from None
+
+        # None means that the option isn't used, so the data wouldn't be filtered
+        if hierarchy_filter is None:
+            raise typer.BadParameter("Hierarchy filter can't be null.")
+        return hierarchy_filter
 
 
 class HierarchyFilterFileParser(HierarchyFilterJsonParser):
@@ -366,10 +371,12 @@ class HierarchyFilterFileParser(HierarchyFilterJsonParser):
 
     def convert(self, value, param=None, ctx=None):  # type: ignore
         """Convert parameter value."""
-        if not value:
+        if value is None:
             return None
 
         value = _path_callback(ctx=ctx, value=value)
+        if not Path(value).is_file():
+            raise typer.BadParameter(f"Hierarchy filter path isn't a file: {value}")
 
         return super().convert(Path(value).read_text(), param, ctx)  # type: ignore
 

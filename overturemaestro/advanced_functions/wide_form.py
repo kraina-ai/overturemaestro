@@ -4,8 +4,10 @@ import json
 import shutil
 import tempfile
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
+from itertools import compress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional, Protocol, Union, cast, overload
 
@@ -243,6 +245,23 @@ def _transform_to_wide_form_without_hierarchy(
     return output_path
 
 
+def _escape_column_name(column_name: str) -> str:
+    return column_name.replace('"', '""')
+
+
+def _check_group_names(group_names: Iterable[str]) -> None:
+    """Check if groups can be saved as columns, whose names are case-insensitive in DuckDB."""
+    used_names = {INDEX_COLUMN, GEOMETRY_COLUMN}
+    for group_name in group_names:
+        if not group_name or group_name.lower() in used_names:
+            raise ValueError(
+                f"{group_name!r} can't be used as a group name. Names can't be empty, have to be"
+                f" unique regardless of the letter case and different from {INDEX_COLUMN!r}"
+                f" and {GEOMETRY_COLUMN!r}."
+            )
+        used_names.add(group_name.lower())
+
+
 def _get_hierarchy_filter_columns(
     hierarchy_depths: dict[tuple[str, str], HierarchyDepth],
     resolved_hierarchy_filter: ResolvedHierarchyFilter,
@@ -277,8 +296,9 @@ def _transform_to_hierarchy_groups(
     connection = set_up_duckdb_connection(working_directory)
 
     case_clauses = []
+    conditions = {}
     for group_name, resolved_hierarchy_filter in grouped_hierarchy_filter.items():
-        escaped_group_name = group_name.replace('"', '""')
+        escaped_group_name = _escape_column_name(group_name)
 
         if save_matching_names:
             value = "NULL"
@@ -302,17 +322,23 @@ def _transform_to_hierarchy_groups(
                 release=release_version,
                 include_alternate_categories=include_alternate_categories,
             )
-        if not include_empty_columns:
-            has_any_feature = connection.sql(
-                f"""
-                SELECT COALESCE(bool_or({condition}), False)
-                FROM read_parquet('{parquet_file}', hive_partitioning=false)
-                """
-            ).fetchone()
-            if not has_any_feature or not has_any_feature[0]:
-                continue
+        conditions[escaped_group_name] = f"COALESCE(({condition}), False)"
 
-        case_clauses.append(f'COALESCE(({condition}), False) AS "{escaped_group_name}"')
+    if conditions and not include_empty_columns:
+        # single query for all columns, to read the file only once
+        has_any_feature = connection.sql(
+            f"""
+            SELECT {", ".join(f"bool_or({condition})" for condition in conditions.values())}
+            FROM read_parquet('{parquet_file}', hive_partitioning=false)
+            """
+        ).fetchone()
+        conditions = {
+            column: condition
+            for (column, condition), is_used in zip(conditions.items(), has_any_feature or ())
+            if is_used
+        }
+
+    case_clauses.extend(f'{condition} AS "{column}"' for column, condition in conditions.items())
 
     query = f"""
     COPY (
@@ -878,7 +904,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
             has a single text column per group instead of the hierarchy columns, with the first name
             from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Defaults to None.
+            Theme type pairs missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -920,6 +946,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     if hierarchy_filter is not None and is_grouped_hierarchy_filter(hierarchy_filter, release):
         if hierarchy_depth != "auto":
             raise ValueError("Hierarchy depth can't be used with a grouped hierarchy filter.")
+        _check_group_names(hierarchy_filter.keys())
         grouped_hierarchy_filter = {
             group_name: resolve_hierarchy_filter(
                 cast("HierarchyFilter", group_filter),
@@ -940,6 +967,16 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
     if pyarrow_filters is not None and len(theme_type_pairs) != len(pyarrow_filters):
         raise ValueError("Pyarrow filters length doesn't match length of theme type pairs.")
+
+    if grouped_hierarchy_filter is not None:
+        # features from types without any group would have only empty values
+        is_pair_used = [
+            (theme_value, type_value) in resolved_hierarchy_filter
+            for theme_value, type_value in theme_type_pairs
+        ]
+        theme_type_pairs = list(compress(theme_type_pairs, is_pair_used))
+        if pyarrow_filters is not None:
+            pyarrow_filters = list(compress(pyarrow_filters, is_pair_used))
 
     if isinstance(hierarchy_depth, list) and len(theme_type_pairs) != len(hierarchy_depth):
         raise ValueError("Hierarchy depth list length doesn't match length of theme type pairs.")
@@ -1643,7 +1680,9 @@ def _combine_multiple_wide_form_files(
             if col not in (INDEX_COLUMN, GEOMETRY_COLUMN)
         ]
 
-        combined_columns_select = ", ".join(f'"{column}"' for column in available_columns)
+        combined_columns_select = ", ".join(
+            f'"{_escape_column_name(column)}"' for column in available_columns
+        )
 
         select_subquery = f"""
         SELECT id, geometry, {combined_columns_select}
@@ -1655,7 +1694,7 @@ def _combine_multiple_wide_form_files(
 
     joined_all_select_columns = ", ".join(
         f'COALESCE("{col}", False) AS "{col}"' if fill_missing_with_false else f'"{col}"'
-        for col in sorted(set(all_select_columns))
+        for col in map(_escape_column_name, sorted(set(all_select_columns)))
     )
     joined_subqueries = " UNION ALL BY NAME ".join(subqueries)
 

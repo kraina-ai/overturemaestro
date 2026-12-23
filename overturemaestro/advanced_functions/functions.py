@@ -694,7 +694,7 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
             has a single text column per group instead of the hierarchy columns, with the first name
             from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Defaults to None.
+            Theme type pairs missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1233,7 +1233,7 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
             has a single text column per group instead of the hierarchy columns, with the first name
             from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Defaults to None.
+            Theme type pairs missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1755,7 +1755,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
             named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
             has a single text column per group instead of the hierarchy columns, with the first name
             from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Defaults to None.
+            Theme type pairs missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
