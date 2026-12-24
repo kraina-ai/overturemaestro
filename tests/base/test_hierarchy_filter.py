@@ -13,13 +13,21 @@ from parametrization import Parametrization as P
 from shapely import box
 
 from overturemaestro.advanced_functions import (
+    convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter,
+    convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter,
+    convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter,
     convert_geometry_to_wide_form_parquet,
     convert_geometry_to_wide_form_parquet_for_all_types,
+    convert_geometry_to_wide_form_parquet_for_hierarchy_filter,
     convert_geometry_to_wide_form_parquet_for_multiple_types,
 )
 from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
 from overturemaestro.functions import (
+    convert_bounding_box_to_geodataframe_for_hierarchy_filter,
+    convert_bounding_box_to_parquet_for_hierarchy_filter,
     convert_geometry_to_geodataframe,
+    convert_geometry_to_geodataframe_for_hierarchy_filter,
+    convert_geometry_to_parquet_for_hierarchy_filter,
     convert_geometry_to_parquet_for_multiple_types,
 )
 from overturemaestro.hierarchy_filter import (
@@ -236,6 +244,67 @@ def test_raw_theme_type_pairs_from_filter(test_release_version: str) -> None:
         ("theme=transportation", "type=segment"),
         ("theme=base", "type=water"),
     ]
+
+
+def test_raw_functions_for_hierarchy_filter(test_release_version: str) -> None:
+    """Test if functions using only a filter return results per theme type pair."""
+    hierarchy_filter = BIG_ROADS | {"base": {"water": True}}
+    bbox = GEOMETRY.bounds
+    pairs = [("transportation", "segment"), ("base", "water")]
+    expected_paths = convert_geometry_to_parquet_for_multiple_types(
+        pairs, GEOMETRY, release=test_release_version, hierarchy_filter=hierarchy_filter
+    )
+
+    paths = convert_geometry_to_parquet_for_hierarchy_filter(
+        hierarchy_filter, GEOMETRY, release=test_release_version
+    )
+    assert list(paths.items()) == list(zip(pairs, expected_paths))
+    assert paths == convert_bounding_box_to_parquet_for_hierarchy_filter(
+        hierarchy_filter, bbox, release=test_release_version
+    )
+
+    for result in (
+        convert_geometry_to_geodataframe_for_hierarchy_filter(
+            hierarchy_filter, GEOMETRY, release=test_release_version
+        ),
+        convert_bounding_box_to_geodataframe_for_hierarchy_filter(
+            hierarchy_filter, bbox, release=test_release_version
+        ),
+    ):
+        assert list(result) == pairs
+        assert set(result["transportation", "segment"]["class"]) == {"primary", "secondary"}
+        assert len(result["base", "water"]) > 0
+
+
+def test_wide_form_functions_for_hierarchy_filter(test_release_version: str) -> None:
+    """Test if functions using only a filter return the same single result."""
+    hierarchy_filter = BIG_ROADS | {"base": {"water": True}}
+    bbox = GEOMETRY.bounds
+    path = convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
+        hierarchy_filter, GEOMETRY, release=test_release_version
+    )
+
+    assert path == convert_geometry_to_wide_form_parquet_for_all_types(
+        GEOMETRY, release=test_release_version, hierarchy_filter=hierarchy_filter
+    )
+    assert path == convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter(
+        hierarchy_filter, bbox, release=test_release_version
+    )
+
+    for result in (
+        convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter(
+            hierarchy_filter, GEOMETRY, release=test_release_version
+        ),
+        convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter(
+            hierarchy_filter, bbox, release=test_release_version
+        ),
+    ):
+        assert list(result.drop(columns="geometry").columns) == [
+            "base|water",
+            "transportation|segment|road|primary",
+            "transportation|segment|road|secondary",
+        ]
+        assert result.drop(columns="geometry").any().all()
 
 
 @P.parameters("theme_type_pairs", "pyarrow_filters", "hierarchy_filter", "message")  # type: ignore

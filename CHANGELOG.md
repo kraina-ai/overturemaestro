@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `hierarchy_filter` parameter for raw and wide form functions, selecting features by names from the data hierarchy (theme, type, subtype, class, subclass and places categories) validated against the release, with named groups for the wide form producing a single column per group with the first matching name
 - `"auto"` value of `hierarchy_depth` in the wide form, matching the depth to every name selected in `hierarchy_filter`, or using all columns without the filter
+- Functions with the `for_hierarchy_filter` suffix, for raw and wide form, downloading data using only a filter and an area, without theme type pairs
 - `--hierarchy-filter` and `--hierarchy-filter-file` CLI options
+- Example notebook for the hierarchy filter
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 
 ### Changed
