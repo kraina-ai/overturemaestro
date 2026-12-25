@@ -1,12 +1,15 @@
 """Tests for the hierarchy filter."""
 
 from operator import itemgetter
+from pathlib import Path
 from typing import Any
 
 import duckdb
+import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
+import pyarrow.fs as fs
 import pyarrow.parquet as pq
 import pytest
 from parametrization import Parametrization as P
@@ -21,7 +24,10 @@ from overturemaestro.advanced_functions import (
     convert_geometry_to_wide_form_parquet_for_hierarchy_filter,
     convert_geometry_to_wide_form_parquet_for_multiple_types,
 )
-from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
+from overturemaestro.advanced_functions.wide_form import (
+    get_all_possible_column_names,
+    get_theme_type_classification,
+)
 from overturemaestro.functions import (
     convert_bounding_box_to_geodataframe_for_hierarchy_filter,
     convert_bounding_box_to_parquet_for_hierarchy_filter,
@@ -36,6 +42,13 @@ from overturemaestro.hierarchy_filter import (
     hierarchy_filter_to_sql_value,
     resolve_hierarchy_filter,
 )
+from overturemaestro.hierarchy_index import (
+    HIERARCHY_COLUMNS,
+    _generate_index_file,
+    _list_theme_type_pairs,
+    load_hierarchy_release_index,
+)
+from overturemaestro.release_index import get_available_theme_type_pairs
 from tests.conftest import TEST_RELEASE_VERSION
 
 # Monaco, bigger than the default test bounding box to have features in every tested category
@@ -58,6 +71,11 @@ def _descendant_categories(category: str) -> set[str]:
     {("buildings", "building"): None, ("buildings", "building_part"): None},
 )  # type: ignore
 @P.case("Type as string", {"base": "water"}, {("base", "water"): None})  # type: ignore
+@P.case(
+    "Type outside of the wide form",
+    {"divisions": {"division_boundary": ["region", {"country": "maritime"}]}},
+    {("divisions", "division_boundary"): [("region",), ("country", "maritime")]},
+)  # type: ignore
 @P.case("Type in list", {"base": ["water"]}, {("base", "water"): None})  # type: ignore
 @P.case("Type in dict", {"base": {"water": True}}, {("base", "water"): None})  # type: ignore
 @P.case(
@@ -121,8 +139,13 @@ def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
 @P.case("Wrong parent", {"base": {"water": ["primary"]}}, "isn't under")  # type: ignore
 @P.case(
     "Type without hierarchy",
-    {"divisions": {"division": ["country"]}},
+    {"addresses": {"address": ["country"]}},
     "doesn't have a hierarchy",
+)  # type: ignore
+@P.case(
+    "Unknown name outside of the wide form",
+    {"divisions": {"division_boundary": ["city"]}},
+    "'city' isn't under divisions/division_boundary",
 )  # type: ignore
 @P.case(
     "Nested places categories",
@@ -148,6 +171,58 @@ def test_wide_form_wrong_hierarchy_filter(hierarchy_filter: Any, message: str) -
         convert_geometry_to_wide_form_parquet_for_all_types(
             GEOMETRY, release=TEST_RELEASE_VERSION, hierarchy_filter=hierarchy_filter
         )
+
+
+def test_divisions_hierarchy_filter() -> None:
+    """Test if levels outside of the wide form are read from the data and filter it."""
+    result = convert_geometry_to_geodataframe_for_hierarchy_filter(
+        {"divisions": {"division_boundary": {"country": "land"}}},
+        GEOMETRY,
+        release=TEST_RELEASE_VERSION,
+        verbosity_mode="silent",
+    )["divisions", "division_boundary"]
+
+    assert len(result) > 0
+    assert set(zip(result["subtype"], result["class"])) == {("country", "land")}
+
+
+def test_hierarchy_index_pairs() -> None:
+    """Test if the hierarchy index is generated for all types."""
+    assert _list_theme_type_pairs(TEST_RELEASE_VERSION) == get_available_theme_type_pairs(
+        TEST_RELEASE_VERSION
+    )
+
+
+@P.parameters("theme_type_pair", "expected_columns")  # type: ignore
+@P.case("With hierarchy", ("divisions", "division_boundary"), ["subtype", "class"])  # type: ignore
+@P.case("Without hierarchy", ("transportation", "connector"), [])  # type: ignore
+def test_hierarchy_index_generation(
+    theme_type_pair: tuple[str, str], expected_columns: list[str], tmp_path: Path
+) -> None:
+    """Test if a generated index is the same as the loaded one."""
+    index_path = tmp_path / "index.parquet"
+    _generate_index_file(*theme_type_pair, TEST_RELEASE_VERSION, index_path)
+    generated_index = pd.read_parquet(index_path)
+
+    assert list(generated_index.columns) == expected_columns
+    pd.testing.assert_frame_equal(
+        generated_index,
+        load_hierarchy_release_index(*theme_type_pair, TEST_RELEASE_VERSION),
+    )
+
+
+def test_wide_form_levels_match_data() -> None:
+    """Test if levels defined for the wide form are the same as those detected in the data."""
+    filesystem = fs.S3FileSystem(anonymous=True, region="us-west-2")
+    for (theme, type_), definition in get_theme_type_classification(TEST_RELEASE_VERSION).items():
+        if theme == "places":
+            continue
+        schema = ds.dataset(
+            f"overturemaps-us-west-2/release/{TEST_RELEASE_VERSION}/theme={theme}/type={type_}",
+            filesystem=filesystem,
+        ).schema
+        detected_columns = [c for c in HIERARCHY_COLUMNS if c in schema.names]
+        assert definition.hierachy_columns == detected_columns, f"{theme}/{type_}"
 
 
 @P.parameters("include_alternate_categories", "expected_ids")  # type: ignore

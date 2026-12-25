@@ -1,6 +1,5 @@
 """Functions for retrieving Overture Maps features in a wide form."""
 
-import json
 import shutil
 import tempfile
 import warnings
@@ -11,18 +10,11 @@ from itertools import compress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional, Protocol, Union, cast, overload
 
-import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from fsspec.implementations.http import HTTPFileSystem
-from pooch import file_hash, retrieve
-from pooch import get_logger as get_pooch_logger
-from requests import HTTPError
-from rich import print as rprint
 from rq_geo_toolkit.duckdb import (
     set_up_duckdb_connection,
     sql_escape,
-    temporary_duckdb_connection,
 )
 from rq_geo_toolkit.file_utils import atomic_output_path
 from rq_geo_toolkit.geoparquet_compression import compress_query_with_duckdb
@@ -46,10 +38,6 @@ from overturemaestro._rich_progress import (
     skip_step,
     step_group,
 )
-from overturemaestro.cache import (
-    _get_global_wide_form_release_cache_directory,
-    _get_local_wide_form_release_cache_directory,
-)
 from overturemaestro.data_downloader import (
     PYARROW_FILTER,
     _generate_geometry_hash,
@@ -68,8 +56,8 @@ from overturemaestro.hierarchy_filter import (
     is_grouped_hierarchy_filter,
     resolve_hierarchy_filter,
 )
+from overturemaestro.hierarchy_index import load_hierarchy_release_index
 from overturemaestro.release_index import (
-    LFS_DIRECTORY_URL,
     _check_release_version,
     get_newest_release_version,
 )
@@ -496,88 +484,6 @@ def _transform_poi_to_wide_form(
     return output_path
 
 
-def _get_all_possible_column_names(
-    theme: str, type: str, release_version: str, hierarchy_columns: list[str], **kwargs: Any
-) -> "DataFrame":
-    with temporary_duckdb_connection() as connection:
-        for extension in ("spatial", "httpfs"):
-            connection.install_extension(extension)
-            connection.load_extension(extension)
-
-        dataset_path = (
-            f"s3://overturemaps-us-west-2/release/{release_version}/theme={theme}/type={type}/*"
-        )
-        joined_hierarchy_columns = ",".join(hierarchy_columns)
-        df = connection.sql(
-            f"""
-            SELECT DISTINCT
-                {joined_hierarchy_columns}
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            ORDER BY ALL
-            """
-        ).to_df()
-
-    return df
-
-
-def _get_all_possible_column_names_for_poi(
-    theme: str, type: str, release_version: str, hierarchy_columns: list[str], **kwargs: Any
-) -> "DataFrame":
-    from overturemaestro.advanced_functions.poi import _download_taxonomy_for_release
-
-    with temporary_duckdb_connection() as connection:
-        for extension in ("spatial", "httpfs"):
-            connection.install_extension(extension)
-            connection.load_extension(extension)
-
-        dataset_path = (
-            f"s3://overturemaps-us-west-2/release/{release_version}/theme={theme}/type={type}/*"
-        )
-
-        df = (
-            connection.sql(
-                f"""
-            SELECT DISTINCT
-                taxonomy.primary as column_name
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            UNION
-            SELECT DISTINCT
-                UNNEST(taxonomy.alternates) as column_name
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            """
-            )
-            .to_df()
-            .dropna()
-            .sort_values(by="column_name")
-            .reset_index(drop=True)
-        )
-
-    hierarchy_data = _download_taxonomy_for_release(release_version)
-
-    hierarchy_split = hierarchy_data["taxonomy"].str.split(" > ", expand=True)
-    hierarchy_split.columns = [str(i + 1) for i in range(hierarchy_split.shape[1])]
-
-    primary_df = hierarchy_data[["primary"]].rename(columns={"primary": "category"})
-    data_split = pd.concat([primary_df, hierarchy_split], axis=1)
-
-    rows = data_split.to_dict(orient="records")
-
-    for category_name in df["column_name"]:
-        if category_name not in data_split["category"].values:
-            rows.append({"category": category_name, "1": category_name})
-
-    return pd.DataFrame(rows).replace({np.nan: None})
-
-
 def _get_wide_column_definitions(
     theme: str,
     type: str,
@@ -592,7 +498,7 @@ def _get_wide_column_definitions(
     if not hierarchy_columns:
         return pd.DataFrame(dict(column_name=[f"{theme}|{type}"]))
 
-    all_columns_names = load_wide_form_all_column_names_release_index(
+    all_columns_names = load_hierarchy_release_index(
         theme=theme,
         type=type,
         release=release_version,
@@ -636,7 +542,7 @@ def _get_wide_column_definitions_for_poi(
     if not hierarchy_columns:
         return pd.DataFrame(dict(column_name=[f"{theme}|{type}"]))
 
-    all_columns_names = load_wide_form_all_column_names_release_index(
+    all_columns_names = load_hierarchy_release_index(
         theme=theme,
         type=type,
         release=release_version,
@@ -700,17 +606,6 @@ class DataTransformationCallable(Protocol):  # noqa: D101
     ) -> Path: ...
 
 
-class GetAllPossibleColumnNamesCallable(Protocol):  # noqa: D101
-    def __call__(  # noqa: D102
-        self,
-        theme: str,
-        type: str,
-        release_version: str,
-        hierarchy_columns: list[str],
-        **kwargs: Any,
-    ) -> "DataFrame": ...
-
-
 class GetWideColumnDefinitionsCallable(Protocol):  # noqa: D101
     def __call__(  # noqa: D102
         self,
@@ -731,9 +626,6 @@ class WideFormDefinition:
     download_parameters_preparation_function: Optional[DownloadParametersPreparationCallable] = None
     depth_check_function: DepthCheckCallable = _check_depth_for_wide_form
     data_transform_function: DataTransformationCallable = _transform_to_wide_form
-    get_all_possible_column_names_function: GetAllPossibleColumnNamesCallable = (
-        _get_all_possible_column_names
-    )
     get_wide_column_definitions_function: GetWideColumnDefinitionsCallable = (
         _get_wide_column_definitions
     )
@@ -752,7 +644,6 @@ THEME_TYPE_CLASSIFICATION: dict[tuple[str, str], WideFormDefinition] = {
         hierachy_columns=["1", "2", "3", "4", "5", "6"],  # 6 IS A MAX DEPTH
         download_parameters_preparation_function=_prepare_download_parameters_for_poi,
         data_transform_function=_transform_poi_to_wide_form,
-        get_all_possible_column_names_function=_get_all_possible_column_names_for_poi,
         get_wide_column_definitions_function=_get_wide_column_definitions_for_poi,
     ),
     ("buildings", "building"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
@@ -1718,333 +1609,6 @@ def _combine_multiple_wide_form_files(
 
     connection.execute(query)
     connection.close()
-
-
-@overload
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame": ...
-
-
-@overload
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    release: str,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame": ...
-
-
-@overload
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    release: Optional[str] = None,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame": ...
-
-
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    release: Optional[str] = None,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame":
-    """
-    Load release index as a GeoDataFrame.
-
-    Args:
-        theme (str): Theme of the dataset.
-        type (str): Type of the dataset.
-        release (Optional[str], optional): Release version. If not provided, will automatically load
-            newest available release version. Defaults to None.
-        geometry_filter (Optional[BaseGeometry], optional): Geometry to pre-filter resulting rows.
-            Defaults to None.
-        remote_index (bool, optional): Avoid downloading the index and stream it from remote source.
-            Defaults to False.
-        skip_index_download (bool, optional): Avoid downloading the index if doesn't exist locally
-            and generate it instead. Defaults to False.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        gpd.GeoDataFrame: Index with bounding boxes for each row group for each parquet file.
-    """
-    if not release:
-        release = get_newest_release_version()
-
-    _check_release_version(release)
-    cache_directory = _get_global_wide_form_release_cache_directory(release)
-    index_file_path: Union[Path, str] = cache_directory / _get_wide_form_release_index_file_name(
-        theme, type
-    )
-
-    file_exists = Path(index_file_path).exists()
-    filesystem = None
-
-    if not file_exists:
-        if remote_index:
-            filesystem = HTTPFileSystem()
-            local_cache_path = _get_local_wide_form_release_cache_directory(release)
-            index_file_path = LFS_DIRECTORY_URL + str(
-                local_cache_path / _get_wide_form_release_index_file_name(theme, type)
-            )
-        elif skip_index_download:
-            # Generate the index and skip download
-            generate_wide_form_all_column_names_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
-        else:
-            # Try to download the index or generate it if cannot be downloaded
-            _ = download_existing_wide_form_all_column_names_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            ) or generate_wide_form_all_column_names_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
-
-    return pd.read_parquet(index_file_path, filesystem=filesystem)
-
-
-@overload
-def download_existing_wide_form_all_column_names_release_index(
-    *,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool: ...
-
-
-@overload
-def download_existing_wide_form_all_column_names_release_index(
-    release: str, *, verbosity_mode: VERBOSITY_MODE = "transient"
-) -> bool: ...
-
-
-def download_existing_wide_form_all_column_names_release_index(
-    release: Optional[str] = None,
-    *,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Download a pregenerated wide form all column names index for an Overture Maps dataset release.
-
-    Args:
-        release (Optional[str], optional): Release version. If not provided, will automatically load
-            newest available release version. Defaults to None.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been downloaded or not.
-    """
-    return _download_existing_wide_form_all_column_names_release_index(
-        release=release, verbosity_mode=verbosity_mode
-    )
-
-
-def _download_existing_wide_form_all_column_names_release_index(
-    release: Optional[str] = None,
-    theme: Optional[str] = None,
-    type: Optional[str] = None,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Download a pregenerated index for an Overture Maps dataset release.
-
-    Args:
-        theme (Optional[str], optional): Specify a theme to be downloaded. Defaults to None.
-        type (Optional[str], optional): Specify a type to be downloaded. Defaults to None.
-        release (Optional[str], optional): Release version. If not provided, will automatically load
-            newest available release version. Defaults to None.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been downloaded or not.
-    """
-    if (theme is None and type is not None) or (theme is not None and type is None):
-        raise ValueError("Theme and type both have to be present or None.")
-
-    if not release:
-        release = get_newest_release_version()
-
-    _check_release_version(release)
-
-    global_cache_directory = _get_global_wide_form_release_cache_directory(release)
-    local_cache_directory = _get_local_wide_form_release_cache_directory(release)
-
-    logger = get_pooch_logger()
-    logger.setLevel("WARNING")
-
-    try:
-        index_content_file_name = "release_index_content.json"
-        index_content_file_url = (
-            LFS_DIRECTORY_URL + (local_cache_directory / index_content_file_name).as_posix()
-        )
-        retrieve(
-            index_content_file_url,
-            fname=index_content_file_name,
-            path=global_cache_directory,
-            progressbar=False,
-            known_hash=None,
-        )
-
-        theme_type_tuples = json.loads(
-            (global_cache_directory / index_content_file_name).read_text()
-        )
-
-        with (
-            progress_display(verbosity_mode) as display,
-            display.bar("Downloading release indexes") as task,
-        ):
-            for theme_type_tuple in task.track(theme_type_tuples):
-                theme_value = theme_type_tuple["theme"]
-                type_value = theme_type_tuple["type"]
-                sha_value = theme_type_tuple["sha"]
-                file_name = _get_wide_form_release_index_file_name(theme_value, type_value)
-
-                if theme_value == theme and type_value == type:
-                    continue
-
-                index_file_url = LFS_DIRECTORY_URL + (local_cache_directory / file_name).as_posix()
-                retrieve(
-                    index_file_url,
-                    fname=file_name,
-                    path=global_cache_directory,
-                    progressbar=False,
-                    known_hash=sha_value,
-                )
-
-    except HTTPError as ex:
-        if ex.response.status_code == 404:
-            return False
-
-        raise
-
-    return True
-
-
-def generate_wide_form_all_column_names_release_index(
-    release: str,
-    ignore_cache: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Generate a wide form all column names index for an Overture Maps dataset release.
-
-    Args:
-        release (str): Release version.
-        ignore_cache (bool, optional): Whether to ignore precalculated parquet files or not.
-            Defaults to False.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been generated or not.
-    """
-    return _generate_wide_form_all_column_names_release_index(
-        release=release, ignore_cache=ignore_cache, verbosity_mode=verbosity_mode
-    )
-
-
-def _generate_wide_form_all_column_names_release_index(
-    release: str,
-    index_location_path: Optional[Path] = None,
-    ignore_cache: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Generate files with all possible wide form column names for an Overture Maps dataset release.
-
-    Args:
-        release (str): Release version.
-        dataset_path (str, optional): Specify dataset path.
-            Defaults to "overturemaps-us-west-2/release/".
-        dataset_fs (Literal["local", "s3"], optional): Which filesystem use in PyArrow operations.
-            Defaults to "s3".
-        index_location_path (Path, optional): Specify index location path. If not, will generate to
-            the global cache location. Defaults to None.
-        ignore_cache (bool, optional): Whether to ignore precalculated parquet files or not.
-            Defaults to False.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been generated or not.
-    """
-    _check_release_version(release)
-    cache_directory = Path(
-        index_location_path or _get_global_wide_form_release_cache_directory(release)
-    )
-    release_index_path = cache_directory / "release_index_content.json"
-
-    if release_index_path.exists() and not ignore_cache:
-        rprint("Cache exists. Skipping generation.")
-        return False
-
-    cache_directory.mkdir(exist_ok=True, parents=True)
-
-    file_hashes = []
-
-    with progress_display(verbosity_mode) as display, display.bar("Saving parquet indexes") as task:
-        for (theme_value, type_value), definition in task.track(
-            sorted(get_theme_type_classification(release=release).items())
-        ):
-            file_name = _get_wide_form_release_index_file_name(theme_value, type_value)
-            cache_file_path = cache_directory / file_name
-
-            if cache_file_path.exists() and not ignore_cache:
-                rprint(f"Cache for {theme_value}/{type_value} exists. Skipping generation.")
-                file_hashes.append(
-                    dict(theme=theme_value, type=type_value, sha=file_hash(str(cache_file_path)))
-                )
-                continue
-
-            df = definition.get_all_possible_column_names_function(
-                theme=theme_value,
-                type=type_value,
-                release_version=release,
-                hierarchy_columns=definition.hierachy_columns,
-            )
-
-            df.to_parquet(cache_file_path)
-            file_hashes.append(
-                dict(theme=theme_value, type=type_value, sha=file_hash(str(cache_file_path)))
-            )
-            rprint(f"Saved index file {cache_file_path}")
-
-    pd.DataFrame(file_hashes).to_json(release_index_path, orient="records")
-
-    return True
-
-
-def _get_wide_form_release_index_file_name(theme_value: str, type_value: str) -> str:
-    return f"{theme_value}_{type_value}.parquet"
 
 
 def _compress_value_columns(
