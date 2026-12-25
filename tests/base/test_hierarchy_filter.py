@@ -15,6 +15,7 @@ import pytest
 from parametrization import Parametrization as P
 from shapely import box
 
+from overturemaestro import hierarchy_index
 from overturemaestro.advanced_functions import (
     convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter,
     convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter,
@@ -209,6 +210,33 @@ def test_hierarchy_index_generation(
         generated_index,
         load_hierarchy_release_index(*theme_type_pair, TEST_RELEASE_VERSION),
     )
+
+
+@P.parameters("skip_index_download")  # type: ignore
+@P.case("Not published", False)  # type: ignore
+@P.case("Skipped download", True)  # type: ignore
+def test_hierarchy_index_single_type_generation(
+    skip_index_download: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test if only the requested type is generated without a published index."""
+    generated = []
+
+    def _generate(theme: str, type: str, release: str, index_file_path: Path) -> None:
+        generated.append((theme, type))
+        pd.DataFrame({"subtype": ["a"]}).to_parquet(index_file_path)
+
+    monkeypatch.setattr(
+        hierarchy_index, "_get_global_hierarchy_release_cache_directory", lambda _: tmp_path
+    )
+    monkeypatch.setattr(
+        hierarchy_index, "download_existing_hierarchy_release_index", lambda *_, **__: False
+    )
+    monkeypatch.setattr(hierarchy_index, "_generate_index_file", _generate)
+
+    load_hierarchy_release_index(
+        "base", "water", TEST_RELEASE_VERSION, skip_index_download=skip_index_download
+    )
+    assert generated == [("base", "water")]
 
 
 def test_wide_form_levels_match_data() -> None:

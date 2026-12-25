@@ -3,9 +3,6 @@ Hierarchy index.
 
 Index of all names existing in the hierarchy of a given release, with a single file per type. Used
 by the hierarchy filter to validate names and by the wide form to define columns.
-
-Directories with the index have the wide form in their names, because it was originally created only
-for its types. They are kept, so older versions of the library can use the same files.
 """
 
 import json
@@ -25,8 +22,8 @@ from rq_geo_toolkit.file_utils import atomic_output_path
 
 from overturemaestro._rich_progress import VERBOSITY_MODE, progress_display
 from overturemaestro.cache import (
-    _get_global_wide_form_release_cache_directory,
-    _get_local_wide_form_release_cache_directory,
+    _get_global_hierarchy_release_cache_directory,
+    _get_local_hierarchy_release_cache_directory,
 )
 from overturemaestro.release_index import (
     LFS_DIRECTORY_URL,
@@ -116,7 +113,7 @@ def load_hierarchy_release_index(
         release = get_newest_release_version()
 
     _check_release_version(release)
-    cache_directory = _get_global_wide_form_release_cache_directory(release)
+    cache_directory = _get_global_hierarchy_release_cache_directory(release)
     index_file_path: Union[Path, str] = cache_directory / _get_hierarchy_release_index_file_name(
         theme, type
     )
@@ -127,28 +124,15 @@ def load_hierarchy_release_index(
     if not file_exists:
         if remote_index:
             filesystem = HTTPFileSystem()
-            local_cache_path = _get_local_wide_form_release_cache_directory(release)
+            local_cache_path = _get_local_hierarchy_release_cache_directory(release)
             index_file_path = LFS_DIRECTORY_URL + str(
                 local_cache_path / _get_hierarchy_release_index_file_name(theme, type)
             )
-        elif skip_index_download:
-            # Generate the index and skip download
-            generate_hierarchy_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
-        else:
-            # Try to download the index or generate it if cannot be downloaded
-            _ = download_existing_hierarchy_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            ) or generate_hierarchy_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
+        elif not skip_index_download:
+            download_existing_hierarchy_release_index(release, verbosity_mode=verbosity_mode)
 
         if not remote_index and not Path(index_file_path).exists():
-            # indexes published before adding all types to them don't have the missing ones
+            # Generate only the requested type, so other types can't slow it down or break it.
             _generate_index_file(theme, type, release, Path(index_file_path))
 
     return pd.read_parquet(index_file_path, filesystem=filesystem)
@@ -221,8 +205,8 @@ def _download_existing_hierarchy_release_index(
 
     _check_release_version(release)
 
-    global_cache_directory = _get_global_wide_form_release_cache_directory(release)
-    local_cache_directory = _get_local_wide_form_release_cache_directory(release)
+    global_cache_directory = _get_global_hierarchy_release_cache_directory(release)
+    local_cache_directory = _get_local_hierarchy_release_cache_directory(release)
 
     logger = get_pooch_logger()
     logger.setLevel("WARNING")
@@ -325,7 +309,7 @@ def _generate_hierarchy_release_index(
     """
     _check_release_version(release)
     cache_directory = Path(
-        index_location_path or _get_global_wide_form_release_cache_directory(release)
+        index_location_path or _get_global_hierarchy_release_cache_directory(release)
     )
     release_index_path = cache_directory / "release_index_content.json"
 
