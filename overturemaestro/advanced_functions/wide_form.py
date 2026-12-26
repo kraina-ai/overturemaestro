@@ -320,7 +320,7 @@ def _transform_to_hierarchy_groups(
 
     if conditions and not include_empty_columns:
         # single query for all columns, to read the file only once
-        has_any_feature = connection.sql(
+        has_any_feature = connection.execute(
             f"""
             SELECT {", ".join(f"bool_or({condition})" for condition in conditions.values())}
             FROM read_parquet('{parquet_file}', hive_partitioning=false)
@@ -528,7 +528,8 @@ def _combine_columns(row: pd.Series, theme: str, type: str, hierarchy_columns: l
     result = f"{theme}|{type}"
     for column_name in hierarchy_columns:
         value = row[column_name]
-        if value is None:
+        # missing names are read as None or NaN, depending on the pandas version
+        if pd.isna(value):
             break
         result += f"|{value}"
     return result

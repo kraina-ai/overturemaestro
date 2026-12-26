@@ -42,8 +42,10 @@ def _build_places_hierarchy(hierarchies: Iterable[Sequence[str]]) -> pd.DataFram
         for hierarchy in hierarchies
         for depth in range(1, len(hierarchy) + 1)
     }
+    max_depth = max(map(len, paths.values()), default=0)
     df = pd.DataFrame(
-        (category, *path) for category, path in sorted(paths.items(), key=itemgetter(1))
+        (category, *path, *[None] * (max_depth - len(path)))
+        for category, path in sorted(paths.items(), key=itemgetter(1))
     )
     df.columns = [PLACES_CATEGORY_COLUMN, *map(str, range(1, len(df.columns)))]
     return df

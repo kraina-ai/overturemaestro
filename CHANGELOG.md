@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wide form hierarchy levels are read from the hierarchy index of a given release instead of being hardcoded, `hierachy_columns` has been removed from `WideFormDefinition`
 - Wide form index has been replaced with the hierarchy index. Its functions have been moved from `overturemaestro.advanced_functions.wide_form` to `overturemaestro.hierarchy_index` and renamed, e.g. `load_hierarchy_release_index`, and its directory name changed from `wide_form_release_indexes` to `hierarchy_release_indexes`, both in the cache and in the repository with published indexes
 - Bumped minimal `typer` version to `0.18.0`, since older versions mishandle CLI usage errors with `click>=8.2.0` (traceback instead of an error message, missing required arguments passed as `None`)
+- Bumped minimal `aiohttp` version to `3.8.3`, the oldest not yanked version with wheels for Python 3.11
 
 ### Fixed
 
@@ -30,11 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rectangle and point filters returning features that intersect them only with their bounding boxes
 - Features touching the bounding box of the geometry filter skipped during the download
 - Error when there is no data to download for a geometry filter that isn't a rectangle
+- Names of wide form columns ending with `|nan` with `pandas>=3`, for features without all hierarchy levels
 - Missing required CLI input now shows a usage error (exit code 2) instead of a traceback on `typer>=0.26.0`
 - Total number of steps no longer grows in the middle of a wide form download with a non-rectangular geometry filter
 
 ### Removed
 
+- Support for Python 3.10, which has reached its end of life
 - `overturemaps` dependency, used only for two small functions adjusting the schema of downloaded files
 - `click` from the `cli` optional dependencies, since it's no longer imported directly
 - Unused `contextily` from the documentation dependencies

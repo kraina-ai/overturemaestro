@@ -39,6 +39,7 @@ from overturemaestro.functions import (
 )
 from overturemaestro.hierarchy_filter import (
     _get_category_paths,
+    _to_path,
     hierarchy_filter_to_pyarrow_expression,
     hierarchy_filter_to_sql_value,
     resolve_hierarchy_filter,
@@ -244,12 +245,14 @@ def test_places_hierarchy() -> None:
         [["lodging", "hotel"], ["food", "restaurant", "pizzeria"]]
     )
 
-    assert hierarchy.set_index("category").T.to_dict("list") == {
-        "food": ["food", None, None],
-        "restaurant": ["food", "restaurant", None],
-        "pizzeria": ["food", "restaurant", "pizzeria"],
-        "lodging": ["lodging", None, None],
-        "hotel": ["lodging", "hotel", None],
+    assert list(hierarchy.columns) == ["category", "1", "2", "3"]
+    # missing levels are None or NaN, depending on the pandas version
+    assert {category: _to_path(path) for category, *path in hierarchy.itertuples(index=False)} == {
+        "food": ("food",),
+        "restaurant": ("food", "restaurant"),
+        "pizzeria": ("food", "restaurant", "pizzeria"),
+        "lodging": ("lodging",),
+        "hotel": ("lodging", "hotel"),
     }
 
 
