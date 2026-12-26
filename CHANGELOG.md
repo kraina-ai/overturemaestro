@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Features touching the bounding box of the geometry filter skipped during the download
 - Error when there is no data to download for a geometry filter that isn't a rectangle
 - Names of wide form columns ending with `|nan` with `pandas>=3`, for features without all hierarchy levels
+- Downloads of precalculated indexes failing on temporary GitHub errors, like `503 Backend.max_conn reached` - requests are now repeated, and if they still fail, the index is generated locally with a warning
+- Generation of the release index being skipped after its interrupted download
 - Missing required CLI input now shows a usage error (exit code 2) instead of a traceback on `typer>=0.26.0`
 - Total number of steps no longer grows in the middle of a wide form download with a non-rectangular geometry filter
 
@@ -41,7 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `overturemaps` dependency, used only for two small functions adjusting the schema of downloaded files
 - `click` from the `cli` optional dependencies, since it's no longer imported directly
 - Unused `contextily` from the documentation dependencies
-- `tenacity` dependency, used only for downloading the external places taxonomy
 
 ## [0.8.0] - 2026-11-08
 

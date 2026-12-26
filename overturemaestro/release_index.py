@@ -7,7 +7,9 @@ it on demand.
 
 import json
 import tempfile
+import warnings
 from datetime import date
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Optional, Union, cast, overload
 from urllib.parse import urlparse
@@ -17,14 +19,16 @@ import numpy as np
 import pandas as pd
 import pyarrow.fs as fs
 import requests
+from aiohttp import ClientError, ClientResponseError
 from fsspec.implementations.http import HTTPFileSystem
 from pooch import file_hash, retrieve
 from pooch import get_logger as get_pooch_logger
-from requests import HTTPError
+from requests import RequestException
 from rich import print as rprint
 from rq_geo_toolkit.geoparquet_sorting import sort_geoparquet_file_by_geometry
 from shapely import box
 from shapely.geometry.base import BaseGeometry
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential, wait_random
 
 from overturemaestro._constants import GEOMETRY_COLUMN, PARQUET_COMPRESSION, PARQUET_ROW_GROUP_SIZE
 from overturemaestro._rich_progress import VERBOSITY_MODE, progress_display
@@ -54,6 +58,29 @@ LFS_DIRECTORY_URL = (
 
 
 class ReleaseVersionNotSupportedError(ValueError): ...  # noqa: D101
+
+
+def _is_temporary_error(ex: BaseException) -> bool:
+    """Check if a failed request can succeed later: rate limits, server and connection errors."""
+    status_code: Optional[int] = None
+    if isinstance(ex, RequestException) and ex.response is not None:
+        status_code = ex.response.status_code
+    elif isinstance(ex, ClientResponseError):  # raised by fsspec
+        status_code = ex.status
+
+    if status_code is not None:
+        return status_code == 429 or status_code >= 500
+
+    return isinstance(ex, (RequestException, ClientError, TimeoutError))
+
+
+# Waits around 30 seconds in total
+_retry_temporary_errors = retry(
+    retry=retry_if_exception(_is_temporary_error),
+    wait=wait_exponential(max=16) + wait_random(0, 1),
+    stop=stop_after_attempt(6),
+    reraise=True,
+)
 
 
 def get_newest_release_version() -> str:
@@ -237,17 +264,13 @@ def load_release_index(
 
     _check_release_version(release)
     cache_directory = _get_global_release_cache_directory(release)
-    index_file_path: Union[Path, str] = cache_directory / _get_index_file_name(theme, type)
+    index_file_path = cache_directory / _get_index_file_name(theme, type)
+    index_file: Union[Path, BytesIO] = index_file_path
 
-    file_exists = Path(index_file_path).exists()
-    filesystem = None
-
-    if not file_exists:
+    if not index_file_path.exists():
         if remote_index:
-            filesystem = HTTPFileSystem()
-            local_cache_path = _get_local_release_cache_directory(release)
-            index_file_path = LFS_DIRECTORY_URL + str(
-                local_cache_path / _get_index_file_name(theme, type)
+            index_file = _read_remote_index_file(
+                _get_local_release_cache_directory(release) / _get_index_file_name(theme, type)
             )
         elif skip_index_download:
             # Generate the index and skip download
@@ -266,13 +289,11 @@ def load_release_index(
             )
 
     if geometry_filter is None:
-        return gpd.read_parquet(path=index_file_path, filesystem=filesystem)
+        return gpd.read_parquet(path=index_file)
 
     xmin, ymin, xmax, ymax = geometry_filter.bounds
 
-    df = gpd.read_parquet(
-        path=index_file_path, bbox=(xmin, ymin, xmax, ymax), filesystem=filesystem
-    )
+    df = gpd.read_parquet(path=index_file, bbox=(xmin, ymin, xmax, ymax))
     df = df[df.intersects(geometry_filter)]
     return df
 
@@ -427,15 +448,8 @@ def _download_existing_release_index(
 
     try:
         index_content_file_name = "release_index_content.json"
-        index_content_file_url = (
-            LFS_DIRECTORY_URL + (local_cache_directory / index_content_file_name).as_posix()
-        )
-        retrieve(
-            index_content_file_url,
-            fname=index_content_file_name,
-            path=global_cache_directory,
-            progressbar=False,
-            known_hash=None,
+        _download_index_file(
+            local_cache_directory / index_content_file_name, global_cache_directory
         )
 
         theme_type_tuples = json.loads(
@@ -455,22 +469,40 @@ def _download_existing_release_index(
                 if theme_value == theme and type_value == type:
                     continue
 
-                index_file_url = LFS_DIRECTORY_URL + (local_cache_directory / file_name).as_posix()
-                retrieve(
-                    index_file_url,
-                    fname=file_name,
-                    path=global_cache_directory,
-                    progressbar=False,
-                    known_hash=sha_value,
+                _download_index_file(
+                    local_cache_directory / file_name, global_cache_directory, sha_value
                 )
 
-    except HTTPError as ex:
-        if ex.response.status_code == 404:
-            return False
-
-        raise
+    except RequestException as ex:
+        _warn_about_download_error(ex)
+        return False
 
     return True
+
+
+@_retry_temporary_errors
+def _download_index_file(
+    repository_path: Path, directory: Path, known_hash: Optional[str] = None
+) -> None:
+    retrieve(
+        LFS_DIRECTORY_URL + repository_path.as_posix(),
+        fname=repository_path.name,
+        path=directory,
+        progressbar=False,
+        known_hash=known_hash,
+    )
+
+
+@_retry_temporary_errors
+def _read_remote_index_file(repository_path: Path) -> BytesIO:
+    # Reading parquet directly with fsspec hides all HTTP errors behind FileNotFoundError
+    return BytesIO(HTTPFileSystem().cat_file(LFS_DIRECTORY_URL + repository_path.as_posix()))
+
+
+def _warn_about_download_error(ex: RequestException) -> None:
+    # Missing index is expected for releases without a precalculated one
+    if ex.response is None or ex.response.status_code != 404:
+        warnings.warn(f"Cannot download the precalculated index: {ex}", stacklevel=2)
 
 
 def generate_release_index(
@@ -532,7 +564,11 @@ def _generate_release_index(
     if theme is not None and type is not None:
         release_index_path = cache_directory / f"release_index_content_{theme}_{type}.json"
 
-    if release_index_path.exists():
+    # Files can be missing if the download has been interrupted
+    if release_index_path.exists() and all(
+        (cache_directory / _get_index_file_name(index["theme"], index["type"])).exists()
+        for index in json.loads(release_index_path.read_text())
+    ):
         rprint("Cache exists. Skipping generation.")
         return False
 
