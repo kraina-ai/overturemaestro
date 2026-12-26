@@ -1,5 +1,6 @@
 """Tests internals code for proper coverage in multiprocessing."""
 
+import json
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -17,6 +18,7 @@ from overturemaestro.data_downloader import (
     _download_single_parquet_row_group_multiprocessing,
     _filter_downloaded_files,
     _generate_empty_file,
+    _update_geoparquet_metadata,
 )
 
 
@@ -120,3 +122,24 @@ def test_filter_without_downloaded_files(tmp_path: Path) -> None:
     )
 
     assert not result_paths
+
+
+@pytest.mark.parametrize("has_bbox_column", [True, False])  # type: ignore
+def test_update_geoparquet_metadata(has_bbox_column: bool) -> None:
+    """Test if bounds of the source file are removed and bounds of rows are used if available."""
+    columns = [GEOMETRY_COLUMN, "bbox"] if has_bbox_column else [GEOMETRY_COLUMN]
+    geometry_metadata = {"encoding": "WKB", "bbox": [-180, -90, 180, 90]}
+    schema = pa.schema(
+        [(column, pa.binary()) for column in columns],
+        metadata={"geo": json.dumps({"columns": {GEOMETRY_COLUMN: geometry_metadata}}), "a": "b"},
+    )
+
+    metadata = _update_geoparquet_metadata(schema).metadata
+
+    result = json.loads(metadata[b"geo"])["columns"][GEOMETRY_COLUMN]
+    assert metadata[b"a"] == b"b"
+    assert result["encoding"] == "WKB"
+    assert "bbox" not in result
+    assert ("covering" in result) == has_bbox_column
+    if has_bbox_column:
+        assert result["covering"]["bbox"]["xmin"] == ["bbox", "xmin"]
