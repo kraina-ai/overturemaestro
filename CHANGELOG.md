@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `overturemaps` dependency, used only for two small functions adjusting the schema of downloaded files
 - `click` from the `cli` optional dependencies, since it's no longer imported directly
 - Unused `contextily` from the documentation dependencies
 - `tenacity` dependency, used only for downloading the external places taxonomy

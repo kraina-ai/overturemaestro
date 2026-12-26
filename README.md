@@ -59,8 +59,6 @@ OvertureMaestro supports **Python >= 3.10**
 
 Required:
 
-- `overturemaps (>=0.8.0)`: Reusing official CLI library with dedicated schema related functions
-
 - `pyarrow (>=16.0.0)`: For OvertureMaps GeoParquet dataset wrangling
 
 - `geopandas (>=1.0)`: For returning GeoDataFrames and reading Geo files

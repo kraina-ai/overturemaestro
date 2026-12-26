@@ -28,6 +28,7 @@ from overturemaestro.hierarchy_filter import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
+    from pyarrow import Schema
     from pyarrow.compute import Expression
     from shapely.geometry.base import BaseGeometry
 
@@ -828,7 +829,6 @@ def _generate_empty_file(
     import pyarrow as pa
     import pyarrow.fs as fs
     import pyarrow.parquet as pq
-    from overturemaps.core import geoarrow_schema_adapter
 
     from overturemaestro._rich_progress import progress_display
     from overturemaestro.release_index import load_release_index
@@ -847,7 +847,7 @@ def _generate_empty_file(
             remote_file, filesystem=fs.S3FileSystem(anonymous=True, region="us-west-2")
         )
 
-        geoarrow_full_schema = geoarrow_schema_adapter(schema)
+        geoarrow_full_schema = _mark_geometry_as_geoarrow(schema)
         metadata = geoarrow_full_schema.metadata or {}
 
         spark_keys_to_drop = [
@@ -941,8 +941,7 @@ def _download_single_parquet_row_group(
     import pyarrow.compute as pc
     import pyarrow.dataset as ds
     import pyarrow.fs as fs
-    from overturemaps.cli import get_writer
-    from overturemaps.core import geoarrow_schema_adapter
+    import pyarrow.parquet as pq
 
     xmin, ymin, xmax, ymax = bbox
     # inclusive, like the `intersects` predicate of the exact filter applied later
@@ -961,7 +960,7 @@ def _download_single_parquet_row_group(
         filesystem=fs.S3FileSystem(anonymous=True, region="us-west-2"),
         row_groups=[row_group],
     )
-    geoarrow_full_schema = geoarrow_schema_adapter(fragment_manual.physical_schema)
+    geoarrow_full_schema = _mark_geometry_as_geoarrow(fragment_manual.physical_schema)
     metadata = geoarrow_full_schema.metadata or {}
 
     spark_keys_to_drop = [
@@ -1008,8 +1007,8 @@ def _download_single_parquet_row_group(
     file_path = working_directory / _generate_row_group_file_name(filename, row_group, bbox)
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with get_writer(
-        output_format="geoparquet", path=file_path, schema=geoarrow_schema_filtered
+    with pq.ParquetWriter(
+        file_path, _update_geoparquet_metadata(geoarrow_schema_filtered)
     ) as writer:
         writer.write_table(
             fragment_manual.scanner(
@@ -1020,6 +1019,35 @@ def _download_single_parquet_row_group(
         )
 
     return file_path
+
+
+def _mark_geometry_as_geoarrow(schema: "Schema") -> "Schema":
+    """Add GeoArrow extension name to the metadata of the geometry column."""
+    field_index = schema.get_field_index(GEOMETRY_COLUMN)
+    geometry_field = schema.field(field_index).with_metadata(
+        {b"ARROW:extension:name": b"geoarrow.wkb"}
+    )
+    return schema.set(field_index, geometry_field)
+
+
+def _update_geoparquet_metadata(schema: "Schema") -> "Schema":
+    """
+    Adjust GeoParquet metadata of the source file to a file with a part of its rows.
+
+    Bounding box of the whole source file is removed, since it's no longer valid. Column with
+    bounding boxes of single rows is added as a covering, if available, to speed up spatial filters.
+    """
+    import json
+
+    geo_metadata = json.loads(schema.metadata[b"geo"])
+    geometry_metadata = geo_metadata["columns"][GEOMETRY_COLUMN]
+    geometry_metadata.pop("bbox", None)
+    if "bbox" in schema.names:
+        geometry_metadata["covering"] = {
+            "bbox": {key: ["bbox", key] for key in ("xmin", "ymin", "xmax", "ymax")}
+        }
+
+    return schema.with_metadata({**schema.metadata, b"geo": json.dumps(geo_metadata).encode()})
 
 
 def _generate_row_group_file_name(
