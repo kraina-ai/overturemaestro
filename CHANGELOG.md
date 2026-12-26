@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 ### Added
 
 - `hierarchy_filter` parameter for raw and wide form functions, selecting features by names from the data hierarchy (theme, type, subtype, class, subclass and places categories) validated against the release, with named groups for the wide form producing a single column per group with the first matching name
@@ -298,7 +300,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functions for downloading the data using generated indexes
 - Function for displaying available theme and type values
 
-[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.8.0...HEAD
+[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.0...HEAD
+
+[0.9.0]: https://github.com/kraina-ai/overturemaestro/compare/0.8.0...0.9.0
 
 [0.8.0]: https://github.com/kraina-ai/overturemaestro/compare/0.7.1...0.8.0
 
