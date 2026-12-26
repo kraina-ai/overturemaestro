@@ -1,7 +1,6 @@
 """Tests related to using pregenerated release indexes."""
 
 import io
-import json
 from contextlib import nullcontext as does_not_raise
 from pathlib import Path
 from typing import Any, Optional
@@ -26,6 +25,7 @@ from overturemaestro.release_index import (
     _check_release_version,
     _parse_release_versions_from_stac_catalog,
     download_existing_release_index,
+    generate_release_index,
     get_available_theme_type_pairs,
     get_newest_release_version,
     load_release_index,
@@ -167,7 +167,7 @@ def test_missing_index_not_repeated(empty_index_cache: Path, requests_mock: Mock
 def test_index_generated_after_failed_download(
     empty_index_cache: Path, requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test if index is generated when only a list of files has been downloaded."""
+    """Test if only the requested index is generated when its file cannot be downloaded."""
     index_content = [{"theme": "base", "type": "water", "sha": "abc"}]
     requests_mock.get(f"{INDEX_CONTENT_URL}release_index_content.json", json=index_content)
     file_request = requests_mock.get(f"{INDEX_CONTENT_URL}base_water.parquet", status_code=503)
@@ -175,11 +175,20 @@ def test_index_generated_after_failed_download(
         {
             "filename": ["release/theme=base/type=water/file.parquet"],
             "row_group": [0],
-            "xmin": [0.0], "ymin": [0.0], "xmax": [1.0], "ymax": [1.0],
+            "xmin": [0.0],
+            "ymin": [0.0],
+            "xmax": [1.0],
+            "ymax": [1.0],
         }
     )
+    dataset_paths = []
+
+    def get_rects_parallel(dataset_path: str, **_: Any) -> pd.DataFrame:
+        dataset_paths.append(dataset_path)
+        return row_groups.copy()
+
     monkeypatch.setattr(
-        "overturemaestro._generate_bbox_index.get_rects_parallel", lambda **_: row_groups
+        "overturemaestro._generate_bbox_index.get_rects_parallel", get_rects_parallel
     )
 
     with pytest.warns(UserWarning, match="503"):
@@ -187,10 +196,13 @@ def test_index_generated_after_failed_download(
 
     assert file_request.call_count == 6
     assert index["filename"].to_list() == row_groups["filename"].to_list()
-    generated_content = json.loads(
-        (empty_index_cache / "release_index_content.json").read_text()
-    )
-    assert generated_content[0]["sha"] != "abc"
+    assert [path.split("/")[-2:] for path in dataset_paths] == [["theme=base", "type=water"]]
+
+    # Whole release is generated only on demand, also when just a list of files has been downloaded
+    (empty_index_cache / "base_water.parquet").unlink()
+    assert generate_release_index(TEST_RELEASE_VERSION)
+    assert not generate_release_index(TEST_RELEASE_VERSION)
+    assert dataset_paths[1].endswith(TEST_RELEASE_VERSION)
 
 
 def test_remote_index_repeated_after_temporary_error(

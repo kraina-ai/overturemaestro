@@ -274,20 +274,12 @@ def load_release_index(
             index_file = _read_remote_index_file(
                 _get_local_release_cache_directory(release) / _get_index_file_name(theme, type)
             )
-        elif skip_index_download:
-            # Generate the index and skip download
-            generate_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
-        else:
-            # Try to download the index or generate it if cannot be downloaded
-            _ = download_existing_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            ) or generate_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
+        elif skip_index_download or not download_existing_release_index(
+            release, verbosity_mode=verbosity_mode
+        ):
+            # Generate only the requested type, since the whole release takes a few times longer
+            _generate_release_index(
+                release, theme=theme, type=type, verbosity_mode=verbosity_mode
             )
 
     if geometry_filter is None:
