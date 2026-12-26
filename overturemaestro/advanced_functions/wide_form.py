@@ -1,26 +1,20 @@
 """Functions for retrieving Overture Maps features in a wide form."""
 
-import json
 import shutil
 import tempfile
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
+from itertools import compress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Protocol, Union, overload
+from typing import TYPE_CHECKING, Any, Literal, Optional, Protocol, Union, cast, overload
 
-import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from fsspec.implementations.http import HTTPFileSystem
-from pooch import file_hash, retrieve
-from pooch import get_logger as get_pooch_logger
-from requests import HTTPError
-from rich import print as rprint
 from rq_geo_toolkit.duckdb import (
     set_up_duckdb_connection,
     sql_escape,
-    temporary_duckdb_connection,
 )
 from rq_geo_toolkit.file_utils import atomic_output_path
 from rq_geo_toolkit.geoparquet_compression import compress_query_with_duckdb
@@ -44,10 +38,6 @@ from overturemaestro._rich_progress import (
     skip_step,
     step_group,
 )
-from overturemaestro.cache import (
-    _get_global_wide_form_release_cache_directory,
-    _get_local_wide_form_release_cache_directory,
-)
 from overturemaestro.data_downloader import (
     PYARROW_FILTER,
     _generate_geometry_hash,
@@ -55,8 +45,19 @@ from overturemaestro.data_downloader import (
     download_data_for_multiple_types,
 )
 from overturemaestro.elapsed_time_decorator import show_total_elapsed_time_decorator
+from overturemaestro.hierarchy_filter import (
+    GroupedHierarchyFilter,
+    HierarchyFilter,
+    ResolvedHierarchyFilter,
+    apply_hierarchy_filter,
+    filter_wide_column_definitions,
+    hierarchy_filter_to_sql_condition,
+    hierarchy_filter_to_sql_value,
+    is_grouped_hierarchy_filter,
+    resolve_hierarchy_filter,
+)
+from overturemaestro.hierarchy_index import PLACES_CATEGORY_COLUMN, load_hierarchy_release_index
 from overturemaestro.release_index import (
-    LFS_DIRECTORY_URL,
     _check_release_version,
     get_newest_release_version,
 )
@@ -70,6 +71,21 @@ __all__ = [
 if TYPE_CHECKING:  # pragma: no cover
     from pandas import DataFrame
     from pyarrow.compute import Expression
+
+
+HierarchyDepth = Union[int, Literal["auto"], None]
+"""
+Number of hierarchy columns used in the wide form.
+
+`"auto"` follows the names from the hierarchy filter (or uses all columns without it) and `None`
+always uses all columns.
+"""
+
+
+def _get_hierarchy_columns(theme: str, type: str, release: str, **kwargs: Any) -> list[str]:
+    """Get columns with consecutive hierarchy levels existing in a given release."""
+    index = load_hierarchy_release_index(theme=theme, type=type, release=release, **kwargs)
+    return [column for column in index.columns if column != PLACES_CATEGORY_COLUMN]
 
 
 def _check_depth_for_wide_form(
@@ -112,13 +128,13 @@ def _transform_to_wide_form(
     connection = set_up_duckdb_connection(working_directory)
 
     if include_all_possible_columns:
-        wide_column_definitions = _get_wide_column_definitions(
+        wide_column_definitions_df = _get_wide_column_definitions(
             theme=theme,
             type=type,
             release_version=release_version,
             hierarchy_columns=hierarchy_columns,
             verbosity_mode="silent",
-        ).to_dict(orient="records")
+        )
     else:
         joined_hierarchy_columns = ",".join(hierarchy_columns)
 
@@ -133,9 +149,15 @@ def _transform_to_wide_form(
         ORDER BY column_name
         """
 
-        wide_column_definitions = (
-            connection.sql(available_colums_sql_query).fetchdf().to_dict(orient="records")
-        )
+        wide_column_definitions_df = connection.sql(available_colums_sql_query).fetchdf()
+
+    wide_column_definitions = filter_wide_column_definitions(
+        wide_column_definitions_df,
+        theme=theme,
+        type=type,
+        hierarchy_paths=kwargs.get("hierarchy_paths"),
+        release=release_version,
+    ).to_dict(orient="records")
 
     case_clauses = []
 
@@ -217,6 +239,126 @@ def _transform_to_wide_form_without_hierarchy(
     return output_path
 
 
+def _escape_column_name(column_name: str) -> str:
+    return column_name.replace('"', '""')
+
+
+def _check_group_names(group_names: Iterable[str]) -> None:
+    """Check if groups can be saved as columns, whose names are case-insensitive in DuckDB."""
+    used_names = {INDEX_COLUMN, GEOMETRY_COLUMN}
+    for group_name in group_names:
+        if not group_name or group_name.lower() in used_names:
+            raise ValueError(
+                f"{group_name!r} can't be used as a group name. Names can't be empty, have to be"
+                f" unique regardless of the letter case and different from {INDEX_COLUMN!r}"
+                f" and {GEOMETRY_COLUMN!r}."
+            )
+        used_names.add(group_name.lower())
+
+
+def _get_hierarchy_filter_columns(
+    hierarchy_depths: dict[tuple[str, str], HierarchyDepth],
+    resolved_hierarchy_filter: ResolvedHierarchyFilter,
+) -> dict[tuple[str, str], dict[str, ResolvedHierarchyFilter]]:
+    """Get a single column per selected name, for filtered types with an automatic depth."""
+    return {
+        pair: (
+            {"|".join(pair): {pair: None}}
+            if paths is None
+            else {"|".join((*pair, *path)): {pair: [path]} for path in sorted(paths)}
+        )
+        for pair, paths in resolved_hierarchy_filter.items()
+        if hierarchy_depths[pair] == "auto"
+    }
+
+
+def _transform_to_hierarchy_groups(
+    theme: str,
+    type: str,
+    release_version: str,
+    parquet_file: Path,
+    output_path: Path,
+    compression: str,
+    compression_level: int,
+    row_group_size: int,
+    working_directory: Union[str, Path],
+    grouped_hierarchy_filter: dict[str, ResolvedHierarchyFilter],
+    include_alternate_categories: bool,
+    include_empty_columns: bool,
+    save_matching_names: bool,
+) -> Path:
+    connection = set_up_duckdb_connection(working_directory)
+
+    case_clauses = []
+    conditions = {}
+    for group_name, resolved_hierarchy_filter in grouped_hierarchy_filter.items():
+        escaped_group_name = _escape_column_name(group_name)
+
+        if save_matching_names:
+            value = "NULL"
+            if (theme, type) in resolved_hierarchy_filter:
+                value = hierarchy_filter_to_sql_value(
+                    theme=theme,
+                    type=type,
+                    hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
+                    release=release_version,
+                    include_alternate_categories=include_alternate_categories,
+                )
+            case_clauses.append(f'CAST({value} AS VARCHAR) AS "{escaped_group_name}"')
+            continue
+
+        condition = "false"
+        if (theme, type) in resolved_hierarchy_filter:
+            condition = hierarchy_filter_to_sql_condition(
+                theme=theme,
+                type=type,
+                hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
+                release=release_version,
+                include_alternate_categories=include_alternate_categories,
+            )
+        conditions[escaped_group_name] = f"COALESCE(({condition}), False)"
+
+    if conditions and not include_empty_columns:
+        # single query for all columns, to read the file only once
+        has_any_feature = connection.sql(
+            f"""
+            SELECT {", ".join(f"bool_or({condition})" for condition in conditions.values())}
+            FROM read_parquet('{parquet_file}', hive_partitioning=false)
+            """
+        ).fetchone()
+        conditions = {
+            column: condition
+            for (column, condition), is_used in zip(conditions.items(), has_any_feature or ())
+            if is_used
+        }
+
+    case_clauses.extend(f'{condition} AS "{column}"' for column, condition in conditions.items())
+
+    query = f"""
+    COPY (
+        SELECT
+            id,
+            geometry,
+            {", ".join(case_clauses)}
+        FROM read_parquet(
+            '{parquet_file}',
+            hive_partitioning=false
+        )
+    ) TO '{output_path}' (
+        FORMAT 'parquet',
+        ROW_GROUP_SIZE {row_group_size},
+        COMPRESSION {compression},
+        COMPRESSION_LEVEL {compression_level},
+        PER_THREAD_OUTPUT false
+    )
+    """
+
+    connection.execute(query)
+    connection.close()
+
+    return output_path
+
+
 def _prepare_download_parameters_for_poi(
     theme: str,
     type: str,
@@ -259,12 +401,18 @@ def _transform_poi_to_wide_form(
 
     primary_category_only = kwargs.get("places_use_primary_category_only", False)
 
-    wide_column_definitions = _get_wide_column_definitions_for_poi(
+    wide_column_definitions = filter_wide_column_definitions(
+        _get_wide_column_definitions_for_poi(
+            theme=theme,
+            type=type,
+            release_version=release_version,
+            hierarchy_columns=hierarchy_columns,
+            verbosity_mode="silent",
+        ),
         theme=theme,
         type=type,
-        release_version=release_version,
-        hierarchy_columns=hierarchy_columns,
-        verbosity_mode="silent",
+        hierarchy_paths=kwargs.get("hierarchy_paths"),
+        release=release_version,
     )
 
     if not include_all_possible_columns:
@@ -342,88 +490,6 @@ def _transform_poi_to_wide_form(
     return output_path
 
 
-def _get_all_possible_column_names(
-    theme: str, type: str, release_version: str, hierarchy_columns: list[str], **kwargs: Any
-) -> "DataFrame":
-    with temporary_duckdb_connection() as connection:
-        for extension in ("spatial", "httpfs"):
-            connection.install_extension(extension)
-            connection.load_extension(extension)
-
-        dataset_path = (
-            f"s3://overturemaps-us-west-2/release/{release_version}/theme={theme}/type={type}/*"
-        )
-        joined_hierarchy_columns = ",".join(hierarchy_columns)
-        df = connection.sql(
-            f"""
-            SELECT DISTINCT
-                {joined_hierarchy_columns}
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            ORDER BY ALL
-            """
-        ).to_df()
-
-    return df
-
-
-def _get_all_possible_column_names_for_poi(
-    theme: str, type: str, release_version: str, hierarchy_columns: list[str], **kwargs: Any
-) -> "DataFrame":
-    from overturemaestro.advanced_functions.poi import _download_taxonomy_for_release
-
-    with temporary_duckdb_connection() as connection:
-        for extension in ("spatial", "httpfs"):
-            connection.install_extension(extension)
-            connection.load_extension(extension)
-
-        dataset_path = (
-            f"s3://overturemaps-us-west-2/release/{release_version}/theme={theme}/type={type}/*"
-        )
-
-        df = (
-            connection.sql(
-                f"""
-            SELECT DISTINCT
-                taxonomy.primary as column_name
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            UNION
-            SELECT DISTINCT
-                UNNEST(taxonomy.alternates) as column_name
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            """
-            )
-            .to_df()
-            .dropna()
-            .sort_values(by="column_name")
-            .reset_index(drop=True)
-        )
-
-    hierarchy_data = _download_taxonomy_for_release(release_version)
-
-    hierarchy_split = hierarchy_data["taxonomy"].str.split(" > ", expand=True)
-    hierarchy_split.columns = [str(i + 1) for i in range(hierarchy_split.shape[1])]
-
-    primary_df = hierarchy_data[["primary"]].rename(columns={"primary": "category"})
-    data_split = pd.concat([primary_df, hierarchy_split], axis=1)
-
-    rows = data_split.to_dict(orient="records")
-
-    for category_name in df["column_name"]:
-        if category_name not in data_split["category"].values:
-            rows.append({"category": category_name, "1": category_name})
-
-    return pd.DataFrame(rows).replace({np.nan: None})
-
-
 def _get_wide_column_definitions(
     theme: str,
     type: str,
@@ -438,7 +504,7 @@ def _get_wide_column_definitions(
     if not hierarchy_columns:
         return pd.DataFrame(dict(column_name=[f"{theme}|{type}"]))
 
-    all_columns_names = load_wide_form_all_column_names_release_index(
+    all_columns_names = load_hierarchy_release_index(
         theme=theme,
         type=type,
         release=release_version,
@@ -482,7 +548,7 @@ def _get_wide_column_definitions_for_poi(
     if not hierarchy_columns:
         return pd.DataFrame(dict(column_name=[f"{theme}|{type}"]))
 
-    all_columns_names = load_wide_form_all_column_names_release_index(
+    all_columns_names = load_hierarchy_release_index(
         theme=theme,
         type=type,
         release=release_version,
@@ -546,17 +612,6 @@ class DataTransformationCallable(Protocol):  # noqa: D101
     ) -> Path: ...
 
 
-class GetAllPossibleColumnNamesCallable(Protocol):  # noqa: D101
-    def __call__(  # noqa: D102
-        self,
-        theme: str,
-        type: str,
-        release_version: str,
-        hierarchy_columns: list[str],
-        **kwargs: Any,
-    ) -> "DataFrame": ...
-
-
 class GetWideColumnDefinitionsCallable(Protocol):  # noqa: D101
     def __call__(  # noqa: D102
         self,
@@ -573,49 +628,39 @@ class GetWideColumnDefinitionsCallable(Protocol):  # noqa: D101
 class WideFormDefinition:
     """Helper object for theme type wide form logic definition."""
 
-    hierachy_columns: list[str]
     download_parameters_preparation_function: Optional[DownloadParametersPreparationCallable] = None
     depth_check_function: DepthCheckCallable = _check_depth_for_wide_form
     data_transform_function: DataTransformationCallable = _transform_to_wide_form
-    get_all_possible_column_names_function: GetAllPossibleColumnNamesCallable = (
-        _get_all_possible_column_names
-    )
     get_wide_column_definitions_function: GetWideColumnDefinitionsCallable = (
         _get_wide_column_definitions
     )
 
 
 THEME_TYPE_CLASSIFICATION: dict[tuple[str, str], WideFormDefinition] = {
-    ("base", "infrastructure"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("base", "land"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("base", "land_cover"): WideFormDefinition(hierachy_columns=["subtype"]),
-    ("base", "land_use"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("base", "water"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("transportation", "segment"): WideFormDefinition(
-        hierachy_columns=["subtype", "class", "subclass"]
-    ),
+    ("base", "infrastructure"): WideFormDefinition(),
+    ("base", "land"): WideFormDefinition(),
+    ("base", "land_cover"): WideFormDefinition(),
+    ("base", "land_use"): WideFormDefinition(),
+    ("base", "water"): WideFormDefinition(),
+    ("transportation", "segment"): WideFormDefinition(),
     ("places", "place"): WideFormDefinition(
-        hierachy_columns=["1", "2", "3", "4", "5", "6"],  # 6 IS A MAX DEPTH
         download_parameters_preparation_function=_prepare_download_parameters_for_poi,
         data_transform_function=_transform_poi_to_wide_form,
-        get_all_possible_column_names_function=_get_all_possible_column_names_for_poi,
         get_wide_column_definitions_function=_get_wide_column_definitions_for_poi,
     ),
-    ("buildings", "building"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
+    ("buildings", "building"): WideFormDefinition(),
 }
+"""
+Types available in the wide form.
+
+Their hierarchy columns are read from the hierarchy index.
+"""
 
 
 def get_theme_type_classification(release: str) -> dict[tuple[str, str], WideFormDefinition]:
     classification = THEME_TYPE_CLASSIFICATION.copy()
-    # start from the newest release
-
-    if release < "2024-08-20.0":
-        classification[("transportation", "segment")] = WideFormDefinition(
-            hierachy_columns=["subtype", "class"]
-        )
 
     if release < "2024-05-16-beta.0":
-        classification[("buildings", "building")] = WideFormDefinition(hierachy_columns=["class"])
         classification.pop(("base", "land_cover"))
 
     return classification
@@ -623,12 +668,13 @@ def get_theme_type_classification(release: str) -> dict[tuple[str, str], WideFor
 
 @overload
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -645,13 +691,14 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
 @overload
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -668,13 +715,14 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
 @overload
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -691,13 +739,14 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
 
 @show_total_elapsed_time_decorator(total_steps=5)  # type: ignore[untyped-decorator]
 def convert_geometry_to_wide_form_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -718,7 +767,8 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     on dataset schema.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
@@ -726,13 +776,26 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features and wide form columns, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
+            skipped, except for places categories, which are passed as a flat list of names from
+            any taxonomy level and match all their descendants. If theme type pairs are None, they
+            are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
+            named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
+            has a single text column per group instead of the hierarchy columns, with the first name
+            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
+            Theme type pairs missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -765,14 +828,86 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     Returns:
         Path: Path to the generated GeoParquet file.
     """
+    if not release:
+        release = get_newest_release_version()
+
+    classified_theme_type_pairs = list(get_theme_type_classification(release=release).keys())
+
+    grouped_hierarchy_filter: Optional[dict[str, ResolvedHierarchyFilter]] = None
+    if hierarchy_filter is not None and is_grouped_hierarchy_filter(hierarchy_filter, release):
+        if hierarchy_depth != "auto":
+            raise ValueError("Hierarchy depth can't be used with a grouped hierarchy filter.")
+        _check_group_names(hierarchy_filter.keys())
+        grouped_hierarchy_filter = {
+            group_name: resolve_hierarchy_filter(
+                cast("HierarchyFilter", group_filter),
+                release=release,
+                theme_type_pairs_scope=classified_theme_type_pairs,
+            )
+            for group_name, group_filter in hierarchy_filter.items()
+        }
+
+    theme_type_pairs, pyarrow_filters, resolved_hierarchy_filter = apply_hierarchy_filter(
+        theme_type_pairs=theme_type_pairs,
+        pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
+        release=release,
+        include_alternate_categories=not places_use_primary_category_only,
+        theme_type_pairs_scope=classified_theme_type_pairs,
+    )
+
     if pyarrow_filters is not None and len(theme_type_pairs) != len(pyarrow_filters):
         raise ValueError("Pyarrow filters length doesn't match length of theme type pairs.")
+
+    if grouped_hierarchy_filter is not None:
+        # features from types without any group would have only empty values
+        is_pair_used = [
+            (theme_value, type_value) in resolved_hierarchy_filter
+            for theme_value, type_value in theme_type_pairs
+        ]
+        theme_type_pairs = list(compress(theme_type_pairs, is_pair_used))
+        if pyarrow_filters is not None:
+            pyarrow_filters = list(compress(pyarrow_filters, is_pair_used))
 
     if isinstance(hierarchy_depth, list) and len(theme_type_pairs) != len(hierarchy_depth):
         raise ValueError("Hierarchy depth list length doesn't match length of theme type pairs.")
 
-    if not release:
-        release = get_newest_release_version()
+    hierarchy_depths: list[HierarchyDepth] = (
+        hierarchy_depth
+        if isinstance(hierarchy_depth, list)
+        else [hierarchy_depth] * len(theme_type_pairs)
+    )
+    for depth in hierarchy_depths:
+        if isinstance(depth, str) and depth != "auto":
+            raise ValueError(f"Hierarchy depth must be a number, 'auto' or None, got {depth!r}.")
+
+    # columns ending at the names from the filter, for types with an automatic depth
+    filter_columns = (
+        {}
+        if grouped_hierarchy_filter is not None
+        else _get_hierarchy_filter_columns(
+            {
+                (theme_value, type_value): depth
+                for (theme_value, type_value), depth in zip(theme_type_pairs, hierarchy_depths)
+            },
+            resolved_hierarchy_filter,
+        )
+    )
+    # other types have columns limited to the subtrees from the filter
+    filter_subtrees = {
+        pair: sorted(paths)
+        for pair, paths in resolved_hierarchy_filter.items()
+        if grouped_hierarchy_filter is None and pair not in filter_columns and paths is not None
+    }
+    # "auto" is already applied, so it means all available columns from now on
+    numeric_hierarchy_depths = [None if depth == "auto" else depth for depth in hierarchy_depths]
+    numeric_hierarchy_depth = (
+        numeric_hierarchy_depths
+        if isinstance(hierarchy_depth, list)
+        else None
+        if hierarchy_depth == "auto"
+        else hierarchy_depth
+    )
 
     pyarrow_filters_list = []
     for idx in range(len(theme_type_pairs)):
@@ -791,11 +926,27 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             theme_type_pairs=theme_type_pairs,
             geometry_filter=geometry_filter,
             include_all_possible_columns=include_all_possible_columns,
-            hierarchy_depth=hierarchy_depth,
+            hierarchy_depth=numeric_hierarchy_depth,
             pyarrow_filters=pyarrow_filters_list,
             sort_result=sort_result,
             places_use_primary_category_only=places_use_primary_category_only,
             places_minimal_confidence=places_minimal_confidence,
+            # added only when used, so the paths of other results don't change
+            **(
+                {"hierarchy_filter_group_names": sorted(grouped_hierarchy_filter.items())}
+                if grouped_hierarchy_filter is not None
+                else {}
+            ),
+            **(
+                {"hierarchy_filter_columns": sorted(filter_columns.items())}
+                if filter_columns
+                else {}
+            ),
+            **(
+                {"hierarchy_filter_subtrees": sorted(filter_subtrees.items())}
+                if filter_subtrees
+                else {}
+            ),
         )
 
     result_file_path = Path(result_file_path)
@@ -807,7 +958,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             release=release,
             theme_type_pairs=theme_type_pairs,
             geometry_filter=geometry_filter,
-            hierarchy_depth=hierarchy_depth,
+            hierarchy_depth=numeric_hierarchy_depth,
             pyarrow_filters=pyarrow_filters_list,
             verbosity_mode=verbosity_mode,
             places_minimal_confidence=places_minimal_confidence,
@@ -887,7 +1038,31 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                     if len(theme_type_pairs) == 1:
                         output_path = merged_parquet_path
 
-                    if not hierachy_columns:
+                    column_groups = (
+                        grouped_hierarchy_filter
+                        if grouped_hierarchy_filter is not None
+                        else filter_columns.get((theme_value, type_value))
+                    )
+
+                    if column_groups is not None:
+                        _transform_to_hierarchy_groups(
+                            theme=theme_value,
+                            type=type_value,
+                            release_version=release,
+                            parquet_file=downloaded_parquet_file,
+                            output_path=output_path,
+                            compression=compression,
+                            compression_level=compression_level,
+                            row_group_size=row_group_size,
+                            working_directory=tmp_dir_path,
+                            grouped_hierarchy_filter=column_groups,
+                            include_alternate_categories=not places_use_primary_category_only,
+                            include_empty_columns=(
+                                grouped_hierarchy_filter is not None or include_all_possible_columns
+                            ),
+                            save_matching_names=grouped_hierarchy_filter is not None,
+                        )
+                    elif not hierachy_columns:
                         _transform_to_wide_form_without_hierarchy(
                             theme=theme_value,
                             type=type_value,
@@ -913,6 +1088,9 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                             working_directory=tmp_dir_path,
                             verbosity_mode=verbosity_mode,
                             places_use_primary_category_only=places_use_primary_category_only,
+                            hierarchy_paths=resolved_hierarchy_filter.get(
+                                (theme_value, type_value)
+                            ),
                         )
 
             if len(theme_type_pairs) > 1:
@@ -928,6 +1106,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                         compression_level=compression_level,
                         row_group_size=row_group_size,
                         working_directory=tmp_dir_path,
+                        fill_missing_with_false=grouped_hierarchy_filter is None,
                     )
             else:
                 skip_step("Joining results to a single file")
@@ -939,9 +1118,12 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                     display.bar("Sorting result file by geometry", total_rows, step="major") as bar,
                 ):
                     columns = pq.read_schema(merged_parquet_path).names
-                    value_columns = [
-                        col for col in columns if col not in (INDEX_COLUMN, GEOMETRY_COLUMN)
-                    ]
+                    # only boolean columns can be packed, group columns with text are kept as is
+                    value_columns = (
+                        [col for col in columns if col not in (INDEX_COLUMN, GEOMETRY_COLUMN)]
+                        if grouped_hierarchy_filter is None
+                        else None
+                    )
 
                     compressed_parquet_path = tmp_dir_path / "_compressed.parquet"
                     _compress_value_columns(
@@ -996,8 +1178,9 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     geometry_filter: BaseGeometry,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1018,8 +1201,9 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     release: str,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1040,8 +1224,9 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1061,8 +1246,9 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
     release: Optional[str] = None,
     *,
     include_all_possible_columns: bool = True,
-    hierarchy_depth: Optional[Union[int, list[Optional[int]]]] = None,
+    hierarchy_depth: Union[HierarchyDepth, list[HierarchyDepth]] = "auto",
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
     row_group_size: int = PARQUET_ROW_GROUP_SIZE,
@@ -1090,13 +1276,25 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
             columns in the resulting file. This ensures that always the same set of columns is
             returned for a given release for different regions. This also means, that some columns
             might be all filled with a False value. Defaults to True.
-        hierarchy_depth (Optional[Union[int, list[Optional[int]]]], optional): Depth used to
+        hierarchy_depth (Union[HierarchyDepth, list[HierarchyDepth]], optional): Depth used to
             calculate how many hierarchy columns should be used to generate the wide form of
-            the data. Can be a single integer or a list of integers. If None, will use all
-            available columns. Defaults to None.
+            the data. Can be a single value or a list of values, one per theme type pair.
+            If "auto", will use a single column per name selected in the hierarchy filter, or all
+            available columns without the filter. If None, will always use all available columns.
+            Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features and wide form columns, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. If provided, only
+            the types from the filter are downloaded. Levels can't be skipped, except for places
+            categories, which are passed as a flat list of names from any taxonomy level and match
+            all their descendants. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1133,12 +1331,17 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
         release = get_newest_release_version()
 
     return convert_geometry_to_wide_form_parquet_for_multiple_types(
-        theme_type_pairs=list(get_theme_type_classification(release=release).keys()),
+        theme_type_pairs=(
+            None
+            if hierarchy_filter is not None
+            else list(get_theme_type_classification(release=release).keys())
+        ),
         geometry_filter=geometry_filter,
         release=release,
         include_all_possible_columns=include_all_possible_columns,
         hierarchy_depth=hierarchy_depth,
         pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
         compression=compression,
         compression_level=compression_level,
         row_group_size=row_group_size,
@@ -1203,13 +1406,21 @@ def get_all_possible_column_names(
 
     columns = []
     for (theme_value, type_value), wide_form_definition in definitions.items():
+        all_hierarchy_columns = _get_hierarchy_columns(
+            theme=theme_value,
+            type=type_value,
+            release=release,
+            remote_index=remote_index,
+            skip_index_download=skip_index_download,
+            verbosity_mode=verbosity_mode,
+        )
         depth = wide_form_definition.depth_check_function(
             theme=theme_value,
             type=type_value,
-            hierarchy_columns=wide_form_definition.hierachy_columns,
+            hierarchy_columns=all_hierarchy_columns,
             depth=hierarchy_depth,
         )
-        hierachy_columns = wide_form_definition.hierachy_columns[:depth]
+        hierachy_columns = all_hierarchy_columns[:depth]
 
         df = wide_form_definition.get_wide_column_definitions_function(
             theme=theme_value,
@@ -1314,14 +1525,17 @@ def _prepare_download_parameters_for_all_theme_type_pairs(
                 (theme_value, type_value)
             ]
 
+            all_hierarchy_columns = _get_hierarchy_columns(
+                theme=theme_value, type=type_value, release=release, verbosity_mode="silent"
+            )
             depth = wide_form_definition.depth_check_function(
                 theme=theme_value,
                 type=type_value,
-                hierarchy_columns=wide_form_definition.hierachy_columns,
+                hierarchy_columns=all_hierarchy_columns,
                 depth=single_hierarchy_depth,
                 **kwargs,
             )
-            hierachy_columns = wide_form_definition.hierachy_columns[:depth]
+            hierachy_columns = all_hierarchy_columns[:depth]
             columns_to_download = hierachy_columns
 
             if wide_form_definition.download_parameters_preparation_function is not None:
@@ -1351,6 +1565,7 @@ def _combine_multiple_wide_form_files(
     compression_level: int,
     row_group_size: int,
     working_directory: Union[str, Path],
+    fill_missing_with_false: bool = True,
 ) -> None:
     import pyarrow.parquet as pq
 
@@ -1367,7 +1582,9 @@ def _combine_multiple_wide_form_files(
             if col not in (INDEX_COLUMN, GEOMETRY_COLUMN)
         ]
 
-        combined_columns_select = ", ".join(f'"{column}"' for column in available_columns)
+        combined_columns_select = ", ".join(
+            f'"{_escape_column_name(column)}"' for column in available_columns
+        )
 
         select_subquery = f"""
         SELECT id, geometry, {combined_columns_select}
@@ -1378,7 +1595,8 @@ def _combine_multiple_wide_form_files(
         all_select_columns.extend(available_columns)
 
     joined_all_select_columns = ", ".join(
-        f'COALESCE("{col}", False) AS "{col}"' for col in sorted(all_select_columns)
+        f'COALESCE("{col}", False) AS "{col}"' if fill_missing_with_false else f'"{col}"'
+        for col in map(_escape_column_name, sorted(set(all_select_columns)))
     )
     joined_subqueries = " UNION ALL BY NAME ".join(subqueries)
 
@@ -1404,352 +1622,30 @@ def _combine_multiple_wide_form_files(
     connection.close()
 
 
-@overload
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame": ...
-
-
-@overload
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    release: str,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame": ...
-
-
-@overload
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    release: Optional[str] = None,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame": ...
-
-
-def load_wide_form_all_column_names_release_index(
-    theme: str,
-    type: str,
-    release: Optional[str] = None,
-    *,
-    remote_index: bool = False,
-    skip_index_download: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> "DataFrame":
-    """
-    Load release index as a GeoDataFrame.
-
-    Args:
-        theme (str): Theme of the dataset.
-        type (str): Type of the dataset.
-        release (Optional[str], optional): Release version. If not provided, will automatically load
-            newest available release version. Defaults to None.
-        geometry_filter (Optional[BaseGeometry], optional): Geometry to pre-filter resulting rows.
-            Defaults to None.
-        remote_index (bool, optional): Avoid downloading the index and stream it from remote source.
-            Defaults to False.
-        skip_index_download (bool, optional): Avoid downloading the index if doesn't exist locally
-            and generate it instead. Defaults to False.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        gpd.GeoDataFrame: Index with bounding boxes for each row group for each parquet file.
-    """
-    if not release:
-        release = get_newest_release_version()
-
-    _check_release_version(release)
-    cache_directory = _get_global_wide_form_release_cache_directory(release)
-    index_file_path: Union[Path, str] = cache_directory / _get_wide_form_release_index_file_name(
-        theme, type
-    )
-
-    file_exists = Path(index_file_path).exists()
-    filesystem = None
-
-    if not file_exists:
-        if remote_index:
-            filesystem = HTTPFileSystem()
-            local_cache_path = _get_local_wide_form_release_cache_directory(release)
-            index_file_path = LFS_DIRECTORY_URL + str(
-                local_cache_path / _get_wide_form_release_index_file_name(theme, type)
-            )
-        elif skip_index_download:
-            # Generate the index and skip download
-            generate_wide_form_all_column_names_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
-        else:
-            # Try to download the index or generate it if cannot be downloaded
-            _ = download_existing_wide_form_all_column_names_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            ) or generate_wide_form_all_column_names_release_index(
-                release,
-                verbosity_mode=verbosity_mode,
-            )
-
-    return pd.read_parquet(index_file_path, filesystem=filesystem)
-
-
-@overload
-def download_existing_wide_form_all_column_names_release_index(
-    *,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool: ...
-
-
-@overload
-def download_existing_wide_form_all_column_names_release_index(
-    release: str, *, verbosity_mode: VERBOSITY_MODE = "transient"
-) -> bool: ...
-
-
-def download_existing_wide_form_all_column_names_release_index(
-    release: Optional[str] = None,
-    *,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Download a pregenerated wide form all column names index for an Overture Maps dataset release.
-
-    Args:
-        release (Optional[str], optional): Release version. If not provided, will automatically load
-            newest available release version. Defaults to None.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been downloaded or not.
-    """
-    return _download_existing_wide_form_all_column_names_release_index(
-        release=release, verbosity_mode=verbosity_mode
-    )
-
-
-def _download_existing_wide_form_all_column_names_release_index(
-    release: Optional[str] = None,
-    theme: Optional[str] = None,
-    type: Optional[str] = None,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Download a pregenerated index for an Overture Maps dataset release.
-
-    Args:
-        theme (Optional[str], optional): Specify a theme to be downloaded. Defaults to None.
-        type (Optional[str], optional): Specify a type to be downloaded. Defaults to None.
-        release (Optional[str], optional): Release version. If not provided, will automatically load
-            newest available release version. Defaults to None.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been downloaded or not.
-    """
-    if (theme is None and type is not None) or (theme is not None and type is None):
-        raise ValueError("Theme and type both have to be present or None.")
-
-    if not release:
-        release = get_newest_release_version()
-
-    _check_release_version(release)
-
-    global_cache_directory = _get_global_wide_form_release_cache_directory(release)
-    local_cache_directory = _get_local_wide_form_release_cache_directory(release)
-
-    logger = get_pooch_logger()
-    logger.setLevel("WARNING")
-
-    try:
-        index_content_file_name = "release_index_content.json"
-        index_content_file_url = (
-            LFS_DIRECTORY_URL + (local_cache_directory / index_content_file_name).as_posix()
-        )
-        retrieve(
-            index_content_file_url,
-            fname=index_content_file_name,
-            path=global_cache_directory,
-            progressbar=False,
-            known_hash=None,
-        )
-
-        theme_type_tuples = json.loads(
-            (global_cache_directory / index_content_file_name).read_text()
-        )
-
-        with (
-            progress_display(verbosity_mode) as display,
-            display.bar("Downloading release indexes") as task,
-        ):
-            for theme_type_tuple in task.track(theme_type_tuples):
-                theme_value = theme_type_tuple["theme"]
-                type_value = theme_type_tuple["type"]
-                sha_value = theme_type_tuple["sha"]
-                file_name = _get_wide_form_release_index_file_name(theme_value, type_value)
-
-                if theme_value == theme and type_value == type:
-                    continue
-
-                index_file_url = LFS_DIRECTORY_URL + (local_cache_directory / file_name).as_posix()
-                retrieve(
-                    index_file_url,
-                    fname=file_name,
-                    path=global_cache_directory,
-                    progressbar=False,
-                    known_hash=sha_value,
-                )
-
-    except HTTPError as ex:
-        if ex.response.status_code == 404:
-            return False
-
-        raise
-
-    return True
-
-
-def generate_wide_form_all_column_names_release_index(
-    release: str,
-    ignore_cache: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Generate a wide form all column names index for an Overture Maps dataset release.
-
-    Args:
-        release (str): Release version.
-        ignore_cache (bool, optional): Whether to ignore precalculated parquet files or not.
-            Defaults to False.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been generated or not.
-    """
-    return _generate_wide_form_all_column_names_release_index(
-        release=release, ignore_cache=ignore_cache, verbosity_mode=verbosity_mode
-    )
-
-
-def _generate_wide_form_all_column_names_release_index(
-    release: str,
-    index_location_path: Optional[Path] = None,
-    ignore_cache: bool = False,
-    verbosity_mode: VERBOSITY_MODE = "transient",
-) -> bool:
-    """
-    Generate files with all possible wide form column names for an Overture Maps dataset release.
-
-    Args:
-        release (str): Release version.
-        dataset_path (str, optional): Specify dataset path.
-            Defaults to "overturemaps-us-west-2/release/".
-        dataset_fs (Literal["local", "s3"], optional): Which filesystem use in PyArrow operations.
-            Defaults to "s3".
-        index_location_path (Path, optional): Specify index location path. If not, will generate to
-            the global cache location. Defaults to None.
-        ignore_cache (bool, optional): Whether to ignore precalculated parquet files or not.
-            Defaults to False.
-        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
-            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
-            output completely. Transient tracks progress, but removes output after finished.
-            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
-
-    Returns:
-        bool: Information whether index have been generated or not.
-    """
-    _check_release_version(release)
-    cache_directory = Path(
-        index_location_path or _get_global_wide_form_release_cache_directory(release)
-    )
-    release_index_path = cache_directory / "release_index_content.json"
-
-    if release_index_path.exists() and not ignore_cache:
-        rprint("Cache exists. Skipping generation.")
-        return False
-
-    cache_directory.mkdir(exist_ok=True, parents=True)
-
-    file_hashes = []
-
-    with progress_display(verbosity_mode) as display, display.bar("Saving parquet indexes") as task:
-        for (theme_value, type_value), definition in task.track(
-            sorted(get_theme_type_classification(release=release).items())
-        ):
-            file_name = _get_wide_form_release_index_file_name(theme_value, type_value)
-            cache_file_path = cache_directory / file_name
-
-            if cache_file_path.exists() and not ignore_cache:
-                rprint(f"Cache for {theme_value}/{type_value} exists. Skipping generation.")
-                file_hashes.append(
-                    dict(theme=theme_value, type=type_value, sha=file_hash(str(cache_file_path)))
-                )
-                continue
-
-            df = definition.get_all_possible_column_names_function(
-                theme=theme_value,
-                type=type_value,
-                release_version=release,
-                hierarchy_columns=definition.hierachy_columns,
-            )
-
-            df.to_parquet(cache_file_path)
-            file_hashes.append(
-                dict(theme=theme_value, type=type_value, sha=file_hash(str(cache_file_path)))
-            )
-            rprint(f"Saved index file {cache_file_path}")
-
-    pd.DataFrame(file_hashes).to_json(release_index_path, orient="records")
-
-    return True
-
-
-def _get_wide_form_release_index_file_name(theme_value: str, type_value: str) -> str:
-    return f"{theme_value}_{type_value}.parquet"
-
-
 def _compress_value_columns(
-    input_file: Path, output_file: Path, value_columns: list[str], working_directory: Path
+    input_file: Path, output_file: Path, value_columns: Optional[list[str]], working_directory: Path
 ) -> None:
     connection = set_up_duckdb_connection(working_directory)
 
-    case_clauses = ", ".join(
-        f'CASE WHEN "{column}" THEN {column_idx} ELSE NULL END'
-        for column_idx, column in enumerate(value_columns)
-    )
-
-    relation = connection.sql(
-        f"""
-        SELECT
+    if value_columns is None:
+        select_clauses = "*"
+    else:
+        case_clauses = ", ".join(
+            f'CASE WHEN "{column}" THEN {column_idx} ELSE NULL END'
+            for column_idx, column in enumerate(value_columns)
+        )
+        select_clauses = f"""
             {INDEX_COLUMN},
             {GEOMETRY_COLUMN},
             [
                 idx FOR idx IN [{case_clauses}]
                 IF idx IS NOT NULL
             ] AS column_indexes
+        """
+
+    relation = connection.sql(
+        f"""
+        SELECT {select_clauses}
         FROM read_parquet('{input_file}', hive_partitioning=false)
         """
     )
@@ -1760,23 +1656,29 @@ def _compress_value_columns(
 def _decompress_value_columns(
     input_file: Path,
     output_file: Path,
-    value_columns: list[str],
+    value_columns: Optional[list[str]],
     working_directory: Path,
     compression: str,
     compression_level: int,
     row_group_size: int,
     verbosity_mode: VERBOSITY_MODE,
 ) -> None:
-    select_clauses = ", ".join(
-        f'{column_idx} IN column_indexes AS "{column}"'
-        for column_idx, column in enumerate(value_columns)
-    )
+    if value_columns is None:
+        select_clauses = "*"
+    else:
+        select_clauses = ", ".join(
+            [
+                INDEX_COLUMN,
+                GEOMETRY_COLUMN,
+                *(
+                    f'{column_idx} IN column_indexes AS "{column}"'
+                    for column_idx, column in enumerate(value_columns)
+                ),
+            ]
+        )
 
     query = f"""
-    SELECT
-        {INDEX_COLUMN},
-        {GEOMETRY_COLUMN},
-        {select_clauses}
+    SELECT {select_clauses}
     FROM read_parquet('{input_file}', hive_partitioning=false)
     """
 

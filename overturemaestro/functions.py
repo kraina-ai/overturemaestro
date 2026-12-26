@@ -23,15 +23,26 @@ from overturemaestro.data_downloader import (
     download_data_for_multiple_types,
 )
 from overturemaestro.geopandas_io import geodataframe_from_parquet
+from overturemaestro.hierarchy_filter import (
+    GroupedHierarchyFilter,
+    HierarchyFilter,
+    HierarchyFilterValue,
+    resolve_hierarchy_filter,
+)
+from overturemaestro.release_index import get_newest_release_version
 
 __all__ = [
     "convert_bounding_box_to_parquet",
+    "convert_bounding_box_to_parquet_for_hierarchy_filter",
     "convert_bounding_box_to_parquet_for_multiple_types",
     "convert_bounding_box_to_geodataframe",
+    "convert_bounding_box_to_geodataframe_for_hierarchy_filter",
     "convert_bounding_box_to_geodataframe_for_multiple_types",
     "convert_geometry_to_parquet",
+    "convert_geometry_to_parquet_for_hierarchy_filter",
     "convert_geometry_to_parquet_for_multiple_types",
     "convert_geometry_to_geodataframe",
+    "convert_geometry_to_geodataframe_for_hierarchy_filter",
     "convert_geometry_to_geodataframe_for_multiple_types",
 ]
 
@@ -46,6 +57,7 @@ def convert_geometry_to_parquet(
     geometry_filter: BaseGeometry,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -67,6 +79,7 @@ def convert_geometry_to_parquet(
     release: str,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -88,6 +101,7 @@ def convert_geometry_to_parquet(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -108,6 +122,7 @@ def convert_geometry_to_parquet(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -133,6 +148,12 @@ def convert_geometry_to_parquet(
             newest available release version. Defaults to None.
         pyarrow_filter (Optional[PYARROW_FILTER], optional): Filters to apply on a pyarrow dataset.
             Can be pyarrow.compute.Expression or List[Tuple] or List[List[Tuple]]. Defaults to None.
+        hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
+            hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
+            for base/infrastructure or `{"road": ["primary", "secondary"]}` for
+            transportation/segment. Levels can't be skipped, except for places categories, which
+            are passed as a flat list of names from any taxonomy level and match the primary
+            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -218,6 +239,7 @@ def convert_geometry_to_parquet(
         type=type,
         geometry_filter=geometry_filter,
         pyarrow_filter=pyarrow_filter,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -233,10 +255,11 @@ def convert_geometry_to_parquet(
 
 @overload
 def convert_geometry_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -251,11 +274,12 @@ def convert_geometry_to_parquet_for_multiple_types(
 
 @overload
 def convert_geometry_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: str,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -270,11 +294,12 @@ def convert_geometry_to_parquet_for_multiple_types(
 
 @overload
 def convert_geometry_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -288,11 +313,12 @@ def convert_geometry_to_parquet_for_multiple_types(
 
 
 def convert_geometry_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -312,13 +338,22 @@ def convert_geometry_to_parquet_for_multiple_types(
     Order of paths is the same as the input theme_type_pairs list.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
+            Levels can't be skipped, except for places categories, which are passed as a flat
+            list of names from any taxonomy level and match the primary category with all its
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. Named groups are merged together.
+            Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -352,6 +387,7 @@ def convert_geometry_to_parquet_for_multiple_types(
         geometry_filter=geometry_filter,
         release=release,
         pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -371,6 +407,7 @@ def convert_geometry_to_geodataframe(
     geometry_filter: BaseGeometry,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -391,6 +428,7 @@ def convert_geometry_to_geodataframe(
     release: str,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -411,6 +449,7 @@ def convert_geometry_to_geodataframe(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -430,6 +469,7 @@ def convert_geometry_to_geodataframe(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -454,6 +494,12 @@ def convert_geometry_to_geodataframe(
             newest available release version. Defaults to None.
         pyarrow_filter (Optional[PYARROW_FILTER], optional): Filters to apply on a pyarrow dataset.
             Can be pyarrow.compute.Expression or List[Tuple] or List[List[Tuple]]. Defaults to None.
+        hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
+            hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
+            for base/infrastructure or `{"road": ["primary", "secondary"]}` for
+            transportation/segment. Levels can't be skipped, except for places categories, which
+            are passed as a flat list of names from any taxonomy level and match the primary
+            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -539,6 +585,7 @@ def convert_geometry_to_geodataframe(
         geometry_filter=geometry_filter,
         release=release,
         pyarrow_filter=pyarrow_filter,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -554,10 +601,11 @@ def convert_geometry_to_geodataframe(
 
 @overload
 def convert_geometry_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -572,11 +620,12 @@ def convert_geometry_to_geodataframe_for_multiple_types(
 
 @overload
 def convert_geometry_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: str,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -591,11 +640,12 @@ def convert_geometry_to_geodataframe_for_multiple_types(
 
 @overload
 def convert_geometry_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -609,11 +659,12 @@ def convert_geometry_to_geodataframe_for_multiple_types(
 
 
 def convert_geometry_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -633,13 +684,22 @@ def convert_geometry_to_geodataframe_for_multiple_types(
     Order of GeoDataFrames is the same as the input theme_type_pairs list.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
+            Levels can't be skipped, except for places categories, which are passed as a flat
+            list of names from any taxonomy level and match the primary category with all its
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. Named groups are merged together.
+            Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -673,6 +733,7 @@ def convert_geometry_to_geodataframe_for_multiple_types(
         geometry_filter=geometry_filter,
         release=release,
         pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -696,6 +757,7 @@ def convert_bounding_box_to_parquet(
     bbox: tuple[float, float, float, float],
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -717,6 +779,7 @@ def convert_bounding_box_to_parquet(
     release: str,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -738,6 +801,7 @@ def convert_bounding_box_to_parquet(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -758,6 +822,7 @@ def convert_bounding_box_to_parquet(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -784,6 +849,12 @@ def convert_bounding_box_to_parquet(
             newest available release version. Defaults to None.
         pyarrow_filter (Optional[PYARROW_FILTER], optional): Filters to apply on a pyarrow dataset.
             Can be pyarrow.compute.Expression or List[Tuple] or List[List[Tuple]]. Defaults to None.
+        hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
+            hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
+            for base/infrastructure or `{"road": ["primary", "secondary"]}` for
+            transportation/segment. Levels can't be skipped, except for places categories, which
+            are passed as a flat list of names from any taxonomy level and match the primary
+            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -868,6 +939,7 @@ def convert_bounding_box_to_parquet(
         geometry_filter=box(*bbox),
         release=release,
         pyarrow_filter=pyarrow_filter,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -883,10 +955,11 @@ def convert_bounding_box_to_parquet(
 
 @overload
 def convert_bounding_box_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -901,11 +974,12 @@ def convert_bounding_box_to_parquet_for_multiple_types(
 
 @overload
 def convert_bounding_box_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     release: str,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -920,11 +994,12 @@ def convert_bounding_box_to_parquet_for_multiple_types(
 
 @overload
 def convert_bounding_box_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -938,11 +1013,12 @@ def convert_bounding_box_to_parquet_for_multiple_types(
 
 
 def convert_bounding_box_to_parquet_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -962,7 +1038,8 @@ def convert_bounding_box_to_parquet_for_multiple_types(
     Order of paths is the same as the input theme_type_pairs list.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         bbox (tuple[float, float, float, float]): Bounding box used to filter data.
             Order of values: xmin, ymin, xmax, ymax.
         release (Optional[str], optional): Release version. If not provided, will automatically load
@@ -970,6 +1047,14 @@ def convert_bounding_box_to_parquet_for_multiple_types(
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
+            Levels can't be skipped, except for places categories, which are passed as a flat
+            list of names from any taxonomy level and match the primary category with all its
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. Named groups are merged together.
+            Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1003,6 +1088,7 @@ def convert_bounding_box_to_parquet_for_multiple_types(
         geometry_filter=box(*bbox),
         release=release,
         pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -1022,6 +1108,7 @@ def convert_bounding_box_to_geodataframe(
     bbox: tuple[float, float, float, float],
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1042,6 +1129,7 @@ def convert_bounding_box_to_geodataframe(
     release: str,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1062,6 +1150,7 @@ def convert_bounding_box_to_geodataframe(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1081,6 +1170,7 @@ def convert_bounding_box_to_geodataframe(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1106,6 +1196,12 @@ def convert_bounding_box_to_geodataframe(
             newest available release version. Defaults to None.
         pyarrow_filter (Optional[PYARROW_FILTER], optional): Filters to apply on a pyarrow dataset.
             Can be pyarrow.compute.Expression or List[Tuple] or List[List[Tuple]]. Defaults to None.
+        hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
+            hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
+            for base/infrastructure or `{"road": ["primary", "secondary"]}` for
+            transportation/segment. Levels can't be skipped, except for places categories, which
+            are passed as a flat list of names from any taxonomy level and match the primary
+            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -1190,6 +1286,7 @@ def convert_bounding_box_to_geodataframe(
         geometry_filter=box(*bbox),
         release=release,
         pyarrow_filter=pyarrow_filter,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
         compression=compression,
         compression_level=compression_level,
@@ -1204,10 +1301,11 @@ def convert_bounding_box_to_geodataframe(
 
 @overload
 def convert_bounding_box_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1222,11 +1320,12 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
 
 @overload
 def convert_bounding_box_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     release: str,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1241,11 +1340,12 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
 
 @overload
 def convert_bounding_box_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1259,11 +1359,12 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
 
 
 def convert_bounding_box_to_geodataframe_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     bbox: tuple[float, float, float, float],
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -1283,7 +1384,8 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
     Order of GeoDataFrames is the same as the input theme_type_pairs list.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         bbox (tuple[float, float, float, float]): Bounding box used to filter data.
             Order of values: xmin, ymin, xmax, ymax.
         release (Optional[str], optional): Release version. If not provided, will automatically load
@@ -1291,6 +1393,14 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
+            Levels can't be skipped, except for places categories, which are passed as a flat
+            list of names from any taxonomy level and match the primary category with all its
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. Named groups are merged together.
+            Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1324,7 +1434,304 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
         geometry_filter=box(*bbox),
         release=release,
         pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
         columns_to_download=columns_to_download,
+        compression=compression,
+        compression_level=compression_level,
+        row_group_size=row_group_size,
+        ignore_cache=ignore_cache,
+        working_directory=working_directory,
+        verbosity_mode=verbosity_mode,
+        max_workers=max_workers,
+        sort_result=sort_result,
+    )
+
+
+def convert_geometry_to_parquet_for_hierarchy_filter(
+    hierarchy_filter: Union[HierarchyFilter, GroupedHierarchyFilter],
+    geometry_filter: BaseGeometry,
+    release: Optional[str] = None,
+    *,
+    compression: str = PARQUET_COMPRESSION,
+    compression_level: int = PARQUET_COMPRESSION_LEVEL,
+    row_group_size: int = PARQUET_ROW_GROUP_SIZE,
+    ignore_cache: bool = False,
+    working_directory: Union[str, Path] = "files",
+    verbosity_mode: VERBOSITY_MODE = "transient",
+    max_workers: Optional[int] = None,
+    sort_result: bool = True,
+) -> dict[tuple[str, str], Path]:
+    """
+    Get GeoParquet files with Overture Maps data within given geometry for a hierarchy filter.
+
+    Datasets to download are taken from the filter, so theme/type pairs aren't needed. Returns
+    a dictionary with GeoParquet files per theme type pair, in the order from the filter.
+
+    Args:
+        hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
+            hierarchy starting from the theme used to select and filter features, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
+            skipped, except for places categories, which are passed as a flat list of names from
+            any taxonomy level and match the primary category with all its descendants. Named
+            groups are merged together.
+        geometry_filter (BaseGeometry): Geometry used to filter data.
+        release (Optional[str], optional): Release version. If not provided, will automatically load
+            newest available release version. Defaults to None.
+        compression (str, optional): Compression of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Remember to change compression level together with this parameter.
+            Defaults to "zstd".
+        compression_level (int, optional): Compression level of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Defaults to 3.
+        row_group_size (int, optional): Approximate number of rows per row group in the final
+            parquet file. Defaults to 100_000.
+        ignore_cache (bool, optional): Whether to ignore precalculated geoparquet files or not.
+            Defaults to False.
+        working_directory (Union[str, Path], optional): Directory where to save
+            the downloaded `*.parquet` files. Defaults to "files".
+        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
+            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
+            output completely. Transient tracks progress, but removes output after finished.
+            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
+        max_workers (Optional[int], optional): Max number of multiprocessing workers used to
+            process the dataset. Defaults to None.
+        sort_result (bool, optional): Whether to sort the result by geometry or not.
+            Defaults to True.
+
+    Returns:
+        dict[tuple[str, str], Path]: Paths to the generated GeoParquet files per theme type pair.
+    """
+    if not release:
+        release = get_newest_release_version()
+
+    theme_type_pairs = list(resolve_hierarchy_filter(hierarchy_filter, release=release))
+    parsed_geoparquet_files = download_data_for_multiple_types(
+        theme_type_pairs=theme_type_pairs,
+        geometry_filter=geometry_filter,
+        release=release,
+        pyarrow_filters=None,
+        hierarchy_filter=hierarchy_filter,
+        columns_to_download=None,
+        compression=compression,
+        compression_level=compression_level,
+        row_group_size=row_group_size,
+        ignore_cache=ignore_cache,
+        working_directory=working_directory,
+        verbosity_mode=verbosity_mode,
+        max_workers=max_workers,
+        sort_result=sort_result,
+    )
+    return dict(zip(theme_type_pairs, parsed_geoparquet_files))
+
+
+def convert_geometry_to_geodataframe_for_hierarchy_filter(
+    hierarchy_filter: Union[HierarchyFilter, GroupedHierarchyFilter],
+    geometry_filter: BaseGeometry,
+    release: Optional[str] = None,
+    *,
+    compression: str = PARQUET_COMPRESSION,
+    compression_level: int = PARQUET_COMPRESSION_LEVEL,
+    row_group_size: int = PARQUET_ROW_GROUP_SIZE,
+    ignore_cache: bool = False,
+    working_directory: Union[str, Path] = "files",
+    verbosity_mode: VERBOSITY_MODE = "transient",
+    max_workers: Optional[int] = None,
+    sort_result: bool = True,
+) -> dict[tuple[str, str], gpd.GeoDataFrame]:
+    """
+    Get GeoDataFrames with Overture Maps data within given geometry for a hierarchy filter.
+
+    Datasets to download are taken from the filter, so theme/type pairs aren't needed. Returns
+    a dictionary with GeoDataFrames per theme type pair, in the order from the filter.
+
+    Args:
+        hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
+            hierarchy starting from the theme used to select and filter features, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
+            skipped, except for places categories, which are passed as a flat list of names from
+            any taxonomy level and match the primary category with all its descendants. Named
+            groups are merged together.
+        geometry_filter (BaseGeometry): Geometry used to filter data.
+        release (Optional[str], optional): Release version. If not provided, will automatically load
+            newest available release version. Defaults to None.
+        compression (str, optional): Compression of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Remember to change compression level together with this parameter.
+            Defaults to "zstd".
+        compression_level (int, optional): Compression level of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Defaults to 3.
+        row_group_size (int, optional): Approximate number of rows per row group in the final
+            parquet file. Defaults to 100_000.
+        ignore_cache (bool, optional): Whether to ignore precalculated geoparquet files or not.
+            Defaults to False.
+        working_directory (Union[str, Path], optional): Directory where to save
+            the downloaded `*.parquet` files. Defaults to "files".
+        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
+            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
+            output completely. Transient tracks progress, but removes output after finished.
+            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
+        max_workers (Optional[int], optional): Max number of multiprocessing workers used to
+            process the dataset. Defaults to None.
+        sort_result (bool, optional): Whether to sort the result by geometry or not.
+            Defaults to True.
+
+    Returns:
+        dict[tuple[str, str], gpd.GeoDataFrame]: GeoDataFrames with Overture Maps features per theme
+            type pair.
+    """
+    parsed_geoparquet_files = convert_geometry_to_parquet_for_hierarchy_filter(
+        hierarchy_filter=hierarchy_filter,
+        geometry_filter=geometry_filter,
+        release=release,
+        compression=compression,
+        compression_level=compression_level,
+        row_group_size=row_group_size,
+        ignore_cache=ignore_cache,
+        working_directory=working_directory,
+        verbosity_mode=verbosity_mode,
+        max_workers=max_workers,
+        sort_result=sort_result,
+    )
+    return {
+        theme_type_pair: geodataframe_from_parquet(parsed_geoparquet_file)
+        for theme_type_pair, parsed_geoparquet_file in parsed_geoparquet_files.items()
+    }
+
+
+def convert_bounding_box_to_parquet_for_hierarchy_filter(
+    hierarchy_filter: Union[HierarchyFilter, GroupedHierarchyFilter],
+    bbox: tuple[float, float, float, float],
+    release: Optional[str] = None,
+    *,
+    compression: str = PARQUET_COMPRESSION,
+    compression_level: int = PARQUET_COMPRESSION_LEVEL,
+    row_group_size: int = PARQUET_ROW_GROUP_SIZE,
+    ignore_cache: bool = False,
+    working_directory: Union[str, Path] = "files",
+    verbosity_mode: VERBOSITY_MODE = "transient",
+    max_workers: Optional[int] = None,
+    sort_result: bool = True,
+) -> dict[tuple[str, str], Path]:
+    """
+    Get GeoParquet files with Overture Maps data within given bounding box for a hierarchy filter.
+
+    Datasets to download are taken from the filter, so theme/type pairs aren't needed. Returns
+    a dictionary with GeoParquet files per theme type pair, in the order from the filter.
+
+    Args:
+        hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
+            hierarchy starting from the theme used to select and filter features, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
+            skipped, except for places categories, which are passed as a flat list of names from
+            any taxonomy level and match the primary category with all its descendants. Named
+            groups are merged together.
+        bbox (tuple[float, float, float, float]): Bounding box used to filter data.
+            Order of values: xmin, ymin, xmax, ymax.
+        release (Optional[str], optional): Release version. If not provided, will automatically load
+            newest available release version. Defaults to None.
+        compression (str, optional): Compression of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Remember to change compression level together with this parameter.
+            Defaults to "zstd".
+        compression_level (int, optional): Compression level of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Defaults to 3.
+        row_group_size (int, optional): Approximate number of rows per row group in the final
+            parquet file. Defaults to 100_000.
+        ignore_cache (bool, optional): Whether to ignore precalculated geoparquet files or not.
+            Defaults to False.
+        working_directory (Union[str, Path], optional): Directory where to save
+            the downloaded `*.parquet` files. Defaults to "files".
+        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
+            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
+            output completely. Transient tracks progress, but removes output after finished.
+            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
+        max_workers (Optional[int], optional): Max number of multiprocessing workers used to
+            process the dataset. Defaults to None.
+        sort_result (bool, optional): Whether to sort the result by geometry or not.
+            Defaults to True.
+
+    Returns:
+        dict[tuple[str, str], Path]: Paths to the generated GeoParquet files per theme type pair.
+    """
+    return convert_geometry_to_parquet_for_hierarchy_filter(
+        hierarchy_filter=hierarchy_filter,
+        geometry_filter=box(*bbox),
+        release=release,
+        compression=compression,
+        compression_level=compression_level,
+        row_group_size=row_group_size,
+        ignore_cache=ignore_cache,
+        working_directory=working_directory,
+        verbosity_mode=verbosity_mode,
+        max_workers=max_workers,
+        sort_result=sort_result,
+    )
+
+
+def convert_bounding_box_to_geodataframe_for_hierarchy_filter(
+    hierarchy_filter: Union[HierarchyFilter, GroupedHierarchyFilter],
+    bbox: tuple[float, float, float, float],
+    release: Optional[str] = None,
+    *,
+    compression: str = PARQUET_COMPRESSION,
+    compression_level: int = PARQUET_COMPRESSION_LEVEL,
+    row_group_size: int = PARQUET_ROW_GROUP_SIZE,
+    ignore_cache: bool = False,
+    working_directory: Union[str, Path] = "files",
+    verbosity_mode: VERBOSITY_MODE = "transient",
+    max_workers: Optional[int] = None,
+    sort_result: bool = True,
+) -> dict[tuple[str, str], gpd.GeoDataFrame]:
+    """
+    Get GeoDataFrames with Overture Maps data within given bounding box for a hierarchy filter.
+
+    Datasets to download are taken from the filter, so theme/type pairs aren't needed. Returns
+    a dictionary with GeoDataFrames per theme type pair, in the order from the filter.
+
+    Args:
+        hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
+            hierarchy starting from the theme used to select and filter features, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
+            skipped, except for places categories, which are passed as a flat list of names from
+            any taxonomy level and match the primary category with all its descendants. Named
+            groups are merged together.
+        bbox (tuple[float, float, float, float]): Bounding box used to filter data.
+            Order of values: xmin, ymin, xmax, ymax.
+        release (Optional[str], optional): Release version. If not provided, will automatically load
+            newest available release version. Defaults to None.
+        compression (str, optional): Compression of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Remember to change compression level together with this parameter.
+            Defaults to "zstd".
+        compression_level (int, optional): Compression level of the final parquet file.
+            Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
+            Defaults to 3.
+        row_group_size (int, optional): Approximate number of rows per row group in the final
+            parquet file. Defaults to 100_000.
+        ignore_cache (bool, optional): Whether to ignore precalculated geoparquet files or not.
+            Defaults to False.
+        working_directory (Union[str, Path], optional): Directory where to save
+            the downloaded `*.parquet` files. Defaults to "files".
+        verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
+            verbosity mode. Can be one of: silent, transient and verbose. Silent disables
+            output completely. Transient tracks progress, but removes output after finished.
+            Verbose leaves all progress outputs in the stdout. Defaults to "transient".
+        max_workers (Optional[int], optional): Max number of multiprocessing workers used to
+            process the dataset. Defaults to None.
+        sort_result (bool, optional): Whether to sort the result by geometry or not.
+            Defaults to True.
+
+    Returns:
+        dict[tuple[str, str], gpd.GeoDataFrame]: GeoDataFrames with Overture Maps features per theme
+            type pair.
+    """
+    return convert_geometry_to_geodataframe_for_hierarchy_filter(
+        hierarchy_filter=hierarchy_filter,
+        geometry_filter=box(*bbox),
+        release=release,
         compression=compression,
         compression_level=compression_level,
         row_group_size=row_group_size,

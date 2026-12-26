@@ -21,6 +21,11 @@ from overturemaestro._constants import (
 )
 from overturemaestro._exceptions import MissingColumnError
 from overturemaestro.elapsed_time_decorator import show_total_elapsed_time_decorator
+from overturemaestro.hierarchy_filter import (
+    GroupedHierarchyFilter,
+    HierarchyFilter,
+    HierarchyFilterValue,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyarrow.compute import Expression
@@ -39,10 +44,11 @@ __all__ = [
 
 @overload
 def download_data_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: "BaseGeometry",
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]],
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]],
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -57,11 +63,12 @@ def download_data_for_multiple_types(
 
 @overload
 def download_data_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: "BaseGeometry",
     release: str,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]],
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]],
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -76,11 +83,12 @@ def download_data_for_multiple_types(
 
 @overload
 def download_data_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: "BaseGeometry",
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]],
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]],
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -95,11 +103,12 @@ def download_data_for_multiple_types(
 
 @show_total_elapsed_time_decorator(total_steps=2)  # type: ignore[untyped-decorator]
 def download_data_for_multiple_types(
-    theme_type_pairs: list[tuple[str, str]],
+    theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: "BaseGeometry",
     release: Optional[str] = None,
     *,
     pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -114,13 +123,22 @@ def download_data_for_multiple_types(
     Downloads the data for the given release for multiple types.
 
     Args:
-        theme_type_pairs (list[tuple[str, str]]): Pairs of themes and types of the dataset.
+        theme_type_pairs (Optional[list[tuple[str, str]]]): Pairs of themes and types of
+            the dataset. If None, taken from the hierarchy filter.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
+        hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+            Names from the data hierarchy starting from the theme used to select and filter
+            features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
+            Levels can't be skipped, except for places categories, which are passed as a flat
+            list of names from any taxonomy level and match the primary category with all its
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. Named groups are merged together.
+            Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -155,16 +173,25 @@ def download_data_for_multiple_types(
     import pyarrow.parquet as pq
 
     from overturemaestro._rich_progress import add_steps, progress_display
+    from overturemaestro.hierarchy_filter import apply_hierarchy_filter
     from overturemaestro.release_index import get_newest_release_version
+
+    if not release:
+        release = get_newest_release_version()
+
+    theme_type_pairs, pyarrow_filters, _ = apply_hierarchy_filter(
+        theme_type_pairs=theme_type_pairs,
+        pyarrow_filters=pyarrow_filters,
+        hierarchy_filter=hierarchy_filter,
+        release=release,
+        include_alternate_categories=False,
+    )
 
     if pyarrow_filters is not None and len(theme_type_pairs) != len(pyarrow_filters):
         raise ValueError("Pyarrow filters length doesn't match length of theme type pairs.")
 
     if columns_to_download is not None and len(theme_type_pairs) != len(columns_to_download):
         raise ValueError("Columns to download length doesn't match length of theme type pairs.")
-
-    if not release:
-        release = get_newest_release_version()
 
     working_directory = Path(working_directory)
     working_directory.mkdir(parents=True, exist_ok=True)
@@ -308,6 +335,7 @@ def download_data(
     geometry_filter: "BaseGeometry",
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -329,6 +357,7 @@ def download_data(
     release: str,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -350,6 +379,7 @@ def download_data(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -371,6 +401,7 @@ def download_data(
     release: Optional[str] = None,
     *,
     pyarrow_filter: Optional[PYARROW_FILTER] = None,
+    hierarchy_filter: Optional[HierarchyFilterValue] = None,
     columns_to_download: Optional[list[str]] = None,
     compression: str = PARQUET_COMPRESSION,
     compression_level: int = PARQUET_COMPRESSION_LEVEL,
@@ -393,6 +424,12 @@ def download_data(
             newest available release version. Defaults to None.
         pyarrow_filter (Optional[PYARROW_FILTER], optional): Filters to apply on a pyarrow dataset.
             Can be pyarrow.compute.Expression or List[Tuple] or List[List[Tuple]]. Defaults to None.
+        hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
+            hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
+            for base/infrastructure or `{"road": ["primary", "secondary"]}` for
+            transportation/segment. Levels can't be skipped, except for places categories, which
+            are passed as a flat list of names from any taxonomy level and match the primary
+            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -437,6 +474,18 @@ def download_data(
 
     working_directory = Path(working_directory)
     working_directory.mkdir(parents=True, exist_ok=True)
+
+    if hierarchy_filter is not None:
+        from overturemaestro.hierarchy_filter import apply_hierarchy_filter
+
+        _, pyarrow_filters, _ = apply_hierarchy_filter(
+            theme_type_pairs=[(theme, type)],
+            pyarrow_filters=[pyarrow_filter],
+            hierarchy_filter={theme: {type: hierarchy_filter}},
+            release=release,
+            include_alternate_categories=False,
+        )
+        pyarrow_filter = pyarrow_filters[0] if pyarrow_filters else None
 
     if pyarrow_filter is not None:
         from pyarrow.parquet import filters_to_expression

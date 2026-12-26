@@ -1,109 +1,49 @@
-"""Functions for retrieving Overture Maps places data."""
+"""Functions for reading the hierarchy of Overture Maps places."""
 
-import os
-import warnings
-from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
-from urllib.error import HTTPError as urllib_HTTPError
+from collections.abc import Iterable, Sequence
+from operator import itemgetter
 
 import pandas as pd
-from fsspec.implementations.github import GithubFileSystem
-from requests import HTTPError
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
+from rq_geo_toolkit.duckdb import temporary_duckdb_connection
 
-if TYPE_CHECKING:  # pragma: no cover
-    from pandas import DataFrame
-    from tenacity import RetryCallState
-
-# Oldest release with the schema v2.0 taxonomy published in the docs repository
-TAXONOMY_MIN_RELEASE_VERSION = "2026-09-23.0"
-TAXONOMY_GITHUB_ORG = "OvertureMaps"
-TAXONOMY_GITHUB_REPO = "docs"
-TAXONOMY_GITHUB_REF = "main"
-TAXONOMY_GITHUB_PATH = "static/taxonomy"
-TAXONOMY_FILE_NAME = "taxonomy.csv"
-TAXONOMY_GITHUB_RAW_URL = (
-    f"https://raw.githubusercontent.com/{TAXONOMY_GITHUB_ORG}/{TAXONOMY_GITHUB_REPO}"
-    f"/refs/heads/{TAXONOMY_GITHUB_REF}/{TAXONOMY_GITHUB_PATH}"
-)
+from overturemaestro.hierarchy_index import DATASET_PATH, PLACES_CATEGORY_COLUMN
 
 
-def _is_github_rate_limit_error(exception: BaseException) -> bool:  # pragma: no cover
-    return isinstance(exception, HTTPError) and getattr(
-        exception.response, "status_code", None
-    ) in (403, 429)
+def _read_places_hierarchy(release: str) -> pd.DataFrame:
+    """
+    Read all categories of places with their paths in the taxonomy.
+
+    Categories used only as alternates are skipped, since their paths are unknown.
+    """
+    with temporary_duckdb_connection() as connection:
+        for extension in ("spatial", "httpfs"):
+            connection.install_extension(extension)
+            connection.load_extension(extension)
+
+        dataset_path = f"s3://{DATASET_PATH}/{release}/theme=places/type=place/*"
+
+        # single places have a wrong hierarchy, so the most common one is used
+        primary_hierarchies = connection.sql(
+            f"""
+            SELECT mode(taxonomy.hierarchy)
+            FROM read_parquet('{dataset_path}', hive_partitioning=false)
+            WHERE taxonomy.primary IS NOT NULL
+            GROUP BY taxonomy.primary
+            """
+        ).fetchall()
+
+    return _build_places_hierarchy([hierarchy for (hierarchy,) in primary_hierarchies])
 
 
-_wait_github_backoff = wait_exponential(multiplier=2, max=60)
-
-
-def _wait_github_retry_after(retry_state: "RetryCallState") -> float:  # pragma: no cover
-    exception = retry_state.outcome.exception() if retry_state.outcome else None
-    response = getattr(exception, "response", None)
-    retry_after = response.headers.get("Retry-After", "0") if response is not None else "0"
-    retry_after_seconds = min(float(retry_after), 60) if retry_after.isdigit() else 0
-    return retry_after_seconds + _wait_github_backoff(retry_state)
-
-
-def _get_taxonomy_github_filesystem() -> GithubFileSystem:
-    # GITHUB_TOKEN raises the limit from 60 to 5000 requests per hour.
-    token = os.getenv("GITHUB_TOKEN") or None
-    return GithubFileSystem(
-        org=TAXONOMY_GITHUB_ORG,
-        repo=TAXONOMY_GITHUB_REPO,
-        sha=TAXONOMY_GITHUB_REF,
-        username="x-access-token" if token else None,
-        token=token,
+def _build_places_hierarchy(hierarchies: Iterable[Sequence[str]]) -> pd.DataFrame:
+    """Get paths of all categories, including parents not used directly by any place."""
+    paths = {
+        hierarchy[depth - 1]: tuple(hierarchy[:depth])
+        for hierarchy in hierarchies
+        for depth in range(1, len(hierarchy) + 1)
+    }
+    df = pd.DataFrame(
+        (category, *path) for category, path in sorted(paths.items(), key=itemgetter(1))
     )
-
-
-@retry(
-    retry=retry_if_exception(_is_github_rate_limit_error),
-    wait=_wait_github_retry_after,
-    stop=stop_after_attempt(5),
-    reraise=True,
-)
-def _get_taxonomy_release_versions_from_github() -> list[str]:
-    available_paths = _get_taxonomy_github_filesystem().ls(TAXONOMY_GITHUB_PATH)
-
-    return sorted(
-        PurePosixPath(available_path).name
-        for available_path in available_paths
-        if PurePosixPath(available_path).name >= TAXONOMY_MIN_RELEASE_VERSION
-    )
-
-
-def _get_closest_taxonomy_release_version(release_version: str) -> str:
-    taxonomy_release_versions = _get_taxonomy_release_versions_from_github()
-
-    if not taxonomy_release_versions:
-        return TAXONOMY_MIN_RELEASE_VERSION
-
-    return max(
-        (version for version in taxonomy_release_versions if version <= release_version),
-        default=TAXONOMY_MIN_RELEASE_VERSION,
-    )
-
-
-def _download_taxonomy_for_release(release_version: str) -> "DataFrame":
-    try:
-        return pd.read_csv(
-            f"https://docs.overturemaps.org/taxonomy/{release_version}/taxonomy.csv",
-        )
-    except urllib_HTTPError:
-        taxonomy_release_version = _get_closest_taxonomy_release_version(release_version)
-
-        warnings.warn(
-            (
-                f"Couldn't download taxonomy for release {release_version} from the docs website."
-                f" Downloading taxonomy for the closest available release"
-                f" ({taxonomy_release_version}) from GitHub."
-            ),
-            stacklevel=0,
-        )
-
-        taxonomy_url = (
-            f"{TAXONOMY_GITHUB_RAW_URL}/{taxonomy_release_version}/{TAXONOMY_FILE_NAME}"
-        )
-
-        return pd.read_csv(taxonomy_url)
+    df.columns = [PLACES_CATEGORY_COLUMN, *map(str, range(1, len(df.columns)))]
+    return df
