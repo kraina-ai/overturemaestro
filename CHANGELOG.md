@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Places hierarchy is read from the release data instead of the external taxonomy file. Categories which aren't a primary category of any place, or a parent of one, are no longer available
+- Wide form hierarchy levels are read from the hierarchy index of a given release instead of being hardcoded, `hierachy_columns` has been removed from `WideFormDefinition`
 - Wide form index has been replaced with the hierarchy index. Its functions have been moved from `overturemaestro.advanced_functions.wide_form` to `overturemaestro.hierarchy_index` and renamed, e.g. `load_hierarchy_release_index`, and its directory name changed from `wide_form_release_indexes` to `hierarchy_release_indexes`, both in the cache and in the repository with published indexes
 - Bumped minimal `typer` version to `0.18.0`, since older versions mishandle CLI usage errors with `click>=8.2.0` (traceback instead of an error message, missing required arguments passed as `None`)
 
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `click` from the `cli` optional dependencies, since it's no longer imported directly
 - Unused `contextily` from the documentation dependencies
+- `tenacity` dependency, used only for downloading the external places taxonomy
 
 ## [0.8.0] - 2026-11-08
 

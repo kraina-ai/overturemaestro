@@ -1,5 +1,6 @@
 """Tests for the hierarchy filter."""
 
+from functools import partial
 from operator import itemgetter
 from pathlib import Path
 from typing import Any
@@ -9,13 +10,13 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
-import pyarrow.fs as fs
 import pyarrow.parquet as pq
 import pytest
 from parametrization import Parametrization as P
 from shapely import box
 
 from overturemaestro import hierarchy_index
+from overturemaestro._exceptions import HierarchyDepthOutOfBoundsWarning
 from overturemaestro.advanced_functions import (
     convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter,
     convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter,
@@ -24,11 +25,10 @@ from overturemaestro.advanced_functions import (
     convert_geometry_to_wide_form_parquet_for_all_types,
     convert_geometry_to_wide_form_parquet_for_hierarchy_filter,
     convert_geometry_to_wide_form_parquet_for_multiple_types,
+    wide_form,
 )
-from overturemaestro.advanced_functions.wide_form import (
-    get_all_possible_column_names,
-    get_theme_type_classification,
-)
+from overturemaestro.advanced_functions.poi import _build_places_hierarchy
+from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
 from overturemaestro.functions import (
     convert_bounding_box_to_geodataframe_for_hierarchy_filter,
     convert_bounding_box_to_parquet_for_hierarchy_filter,
@@ -44,7 +44,6 @@ from overturemaestro.hierarchy_filter import (
     resolve_hierarchy_filter,
 )
 from overturemaestro.hierarchy_index import (
-    HIERARCHY_COLUMNS,
     _generate_index_file,
     _list_theme_type_pairs,
     load_hierarchy_release_index,
@@ -239,18 +238,35 @@ def test_hierarchy_index_single_type_generation(
     assert generated == [("base", "water")]
 
 
-def test_wide_form_levels_match_data() -> None:
-    """Test if levels defined for the wide form are the same as those detected in the data."""
-    filesystem = fs.S3FileSystem(anonymous=True, region="us-west-2")
-    for (theme, type_), definition in get_theme_type_classification(TEST_RELEASE_VERSION).items():
-        if theme == "places":
-            continue
-        schema = ds.dataset(
-            f"overturemaps-us-west-2/release/{TEST_RELEASE_VERSION}/theme={theme}/type={type_}",
-            filesystem=filesystem,
-        ).schema
-        detected_columns = [c for c in HIERARCHY_COLUMNS if c in schema.names]
-        assert definition.hierachy_columns == detected_columns, f"{theme}/{type_}"
+def test_places_hierarchy() -> None:
+    """Test if paths are found also for parents not used directly by any place."""
+    hierarchy = _build_places_hierarchy(
+        [["lodging", "hotel"], ["food", "restaurant", "pizzeria"]]
+    )
+
+    assert hierarchy.set_index("category").T.to_dict("list") == {
+        "food": ["food", None, None],
+        "restaurant": ["food", "restaurant", None],
+        "pizzeria": ["food", "restaurant", "pizzeria"],
+        "lodging": ["lodging", None, None],
+        "hotel": ["lodging", "hotel", None],
+    }
+
+
+def test_wide_form_levels_from_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if wide form levels depend only on the hierarchy index."""
+    index = _build_places_hierarchy([("food", "restaurant"), ("lodging",)])
+    monkeypatch.setattr(wide_form, "load_hierarchy_release_index", lambda **_: index.copy())
+
+    column_names = partial(get_all_possible_column_names, TEST_RELEASE_VERSION, "places", "place")
+    assert column_names() == [
+        "places|place|food",
+        "places|place|food|restaurant",
+        "places|place|lodging",
+    ]
+    assert column_names(hierarchy_depth=1) == ["places|place|food", "places|place|lodging"]
+    with pytest.warns(HierarchyDepthOutOfBoundsWarning):
+        assert column_names(hierarchy_depth=3) == column_names()
 
 
 @P.parameters("include_alternate_categories", "expected_ids")  # type: ignore

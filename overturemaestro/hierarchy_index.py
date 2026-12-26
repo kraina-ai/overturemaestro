@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 from typing import Optional, Union, overload
 
-import numpy as np
 import pandas as pd
 import pyarrow.fs as fs
 from fsspec.implementations.http import HTTPFileSystem
@@ -360,6 +359,9 @@ def _list_theme_type_pairs(release: str) -> list[tuple[str, str]]:
 
 
 def _generate_index_file(theme: str, type: str, release: str, index_file_path: Path) -> None:
+    # advanced functions use this module, so the import on the top level would be circular
+    from overturemaestro.advanced_functions.poi import _read_places_hierarchy
+
     df = (
         _read_places_hierarchy(release)
         if (theme, type) == ("places", "place")
@@ -386,56 +388,3 @@ def _read_hierarchy(theme: str, type: str, release: str) -> pd.DataFrame:
             return pd.DataFrame()
 
         return dataset.select(*hierarchy_columns).distinct().order("ALL").to_df()
-
-
-def _read_places_hierarchy(release: str) -> pd.DataFrame:
-    """Read all categories of places with their paths in the taxonomy."""
-    # importing from advanced functions on the top level would be circular
-    from overturemaestro.advanced_functions.poi import _download_taxonomy_for_release
-
-    with temporary_duckdb_connection() as connection:
-        for extension in ("spatial", "httpfs"):
-            connection.install_extension(extension)
-            connection.load_extension(extension)
-
-        dataset_path = f"s3://{DATASET_PATH}/{release}/theme=places/type=place/*"
-
-        df = (
-            connection.sql(
-                f"""
-            SELECT DISTINCT
-                taxonomy.primary as column_name
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            UNION
-            SELECT DISTINCT
-                UNNEST(taxonomy.alternates) as column_name
-            FROM read_parquet(
-                '{dataset_path}',
-                hive_partitioning=false
-            )
-            """
-            )
-            .to_df()
-            .dropna()
-            .sort_values(by="column_name")
-            .reset_index(drop=True)
-        )
-
-    hierarchy_data = _download_taxonomy_for_release(release)
-
-    hierarchy_split = hierarchy_data["taxonomy"].str.split(" > ", expand=True)
-    hierarchy_split.columns = [str(i + 1) for i in range(hierarchy_split.shape[1])]
-
-    primary_df = hierarchy_data[["primary"]].rename(columns={"primary": "category"})
-    data_split = pd.concat([primary_df, hierarchy_split], axis=1)
-
-    rows = data_split.to_dict(orient="records")
-
-    for category_name in df["column_name"]:
-        if category_name not in data_split["category"].values:
-            rows.append({"category": category_name, "1": category_name})
-
-    return pd.DataFrame(rows).replace({np.nan: None})

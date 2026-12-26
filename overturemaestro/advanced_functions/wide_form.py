@@ -56,7 +56,7 @@ from overturemaestro.hierarchy_filter import (
     is_grouped_hierarchy_filter,
     resolve_hierarchy_filter,
 )
-from overturemaestro.hierarchy_index import load_hierarchy_release_index
+from overturemaestro.hierarchy_index import PLACES_CATEGORY_COLUMN, load_hierarchy_release_index
 from overturemaestro.release_index import (
     _check_release_version,
     get_newest_release_version,
@@ -80,6 +80,12 @@ Number of hierarchy columns used in the wide form.
 `"auto"` follows the names from the hierarchy filter (or uses all columns without it) and `None`
 always uses all columns.
 """
+
+
+def _get_hierarchy_columns(theme: str, type: str, release: str, **kwargs: Any) -> list[str]:
+    """Get columns with consecutive hierarchy levels existing in a given release."""
+    index = load_hierarchy_release_index(theme=theme, type=type, release=release, **kwargs)
+    return [column for column in index.columns if column != PLACES_CATEGORY_COLUMN]
 
 
 def _check_depth_for_wide_form(
@@ -622,7 +628,6 @@ class GetWideColumnDefinitionsCallable(Protocol):  # noqa: D101
 class WideFormDefinition:
     """Helper object for theme type wide form logic definition."""
 
-    hierachy_columns: list[str]
     download_parameters_preparation_function: Optional[DownloadParametersPreparationCallable] = None
     depth_check_function: DepthCheckCallable = _check_depth_for_wide_form
     data_transform_function: DataTransformationCallable = _transform_to_wide_form
@@ -632,35 +637,30 @@ class WideFormDefinition:
 
 
 THEME_TYPE_CLASSIFICATION: dict[tuple[str, str], WideFormDefinition] = {
-    ("base", "infrastructure"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("base", "land"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("base", "land_cover"): WideFormDefinition(hierachy_columns=["subtype"]),
-    ("base", "land_use"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("base", "water"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
-    ("transportation", "segment"): WideFormDefinition(
-        hierachy_columns=["subtype", "class", "subclass"]
-    ),
+    ("base", "infrastructure"): WideFormDefinition(),
+    ("base", "land"): WideFormDefinition(),
+    ("base", "land_cover"): WideFormDefinition(),
+    ("base", "land_use"): WideFormDefinition(),
+    ("base", "water"): WideFormDefinition(),
+    ("transportation", "segment"): WideFormDefinition(),
     ("places", "place"): WideFormDefinition(
-        hierachy_columns=["1", "2", "3", "4", "5", "6"],  # 6 IS A MAX DEPTH
         download_parameters_preparation_function=_prepare_download_parameters_for_poi,
         data_transform_function=_transform_poi_to_wide_form,
         get_wide_column_definitions_function=_get_wide_column_definitions_for_poi,
     ),
-    ("buildings", "building"): WideFormDefinition(hierachy_columns=["subtype", "class"]),
+    ("buildings", "building"): WideFormDefinition(),
 }
+"""
+Types available in the wide form.
+
+Their hierarchy columns are read from the hierarchy index.
+"""
 
 
 def get_theme_type_classification(release: str) -> dict[tuple[str, str], WideFormDefinition]:
     classification = THEME_TYPE_CLASSIFICATION.copy()
-    # start from the newest release
-
-    if release < "2024-08-20.0":
-        classification[("transportation", "segment")] = WideFormDefinition(
-            hierachy_columns=["subtype", "class"]
-        )
 
     if release < "2024-05-16-beta.0":
-        classification[("buildings", "building")] = WideFormDefinition(hierachy_columns=["class"])
         classification.pop(("base", "land_cover"))
 
     return classification
@@ -1406,13 +1406,21 @@ def get_all_possible_column_names(
 
     columns = []
     for (theme_value, type_value), wide_form_definition in definitions.items():
+        all_hierarchy_columns = _get_hierarchy_columns(
+            theme=theme_value,
+            type=type_value,
+            release=release,
+            remote_index=remote_index,
+            skip_index_download=skip_index_download,
+            verbosity_mode=verbosity_mode,
+        )
         depth = wide_form_definition.depth_check_function(
             theme=theme_value,
             type=type_value,
-            hierarchy_columns=wide_form_definition.hierachy_columns,
+            hierarchy_columns=all_hierarchy_columns,
             depth=hierarchy_depth,
         )
-        hierachy_columns = wide_form_definition.hierachy_columns[:depth]
+        hierachy_columns = all_hierarchy_columns[:depth]
 
         df = wide_form_definition.get_wide_column_definitions_function(
             theme=theme_value,
@@ -1517,14 +1525,17 @@ def _prepare_download_parameters_for_all_theme_type_pairs(
                 (theme_value, type_value)
             ]
 
+            all_hierarchy_columns = _get_hierarchy_columns(
+                theme=theme_value, type=type_value, release=release, verbosity_mode="silent"
+            )
             depth = wide_form_definition.depth_check_function(
                 theme=theme_value,
                 type=type_value,
-                hierarchy_columns=wide_form_definition.hierachy_columns,
+                hierarchy_columns=all_hierarchy_columns,
                 depth=single_hierarchy_depth,
                 **kwargs,
             )
-            hierachy_columns = wide_form_definition.hierachy_columns[:depth]
+            hierachy_columns = all_hierarchy_columns[:depth]
             columns_to_download = hierachy_columns
 
             if wide_form_definition.download_parameters_preparation_function is not None:
