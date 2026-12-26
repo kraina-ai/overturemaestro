@@ -21,11 +21,13 @@ from overturemaestro import release_index
 from overturemaestro.release_index import (
     LFS_DIRECTORY_URL,
     MINIMAL_SUPPORTED_RELEASE_VERSION,
+    STAC_CATALOG_URL,
     ReleaseVersionNotSupportedError,
     _check_release_version,
     _parse_release_versions_from_stac_catalog,
     download_existing_release_index,
     get_available_theme_type_pairs,
+    get_newest_release_version,
     load_release_index,
     load_release_indexes,
 )
@@ -133,7 +135,12 @@ INDEX_CONTENT_URL = f"{LFS_DIRECTORY_URL}release_indexes/{TEST_RELEASE_VERSION}/
 def empty_index_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Use an empty cache directory and don't wait between repeated requests."""
     monkeypatch.setattr(release_index, "_get_global_release_cache_directory", lambda _: tmp_path)
-    for function in (release_index._download_index_file, release_index._read_remote_index_file):
+    monkeypatch.setattr(release_index, "get_global_release_cache_directory", lambda: tmp_path)
+    for function in (
+        release_index._download_index_file,
+        release_index._download_stac_catalog,
+        release_index._read_remote_index_file,
+    ):
         monkeypatch.setattr(function.retry, "wait", wait_none())
     return tmp_path
 
@@ -211,3 +218,14 @@ def test_remote_index_repeated_after_temporary_error(
 
     assert index["row_group"].to_list() == [0]
     assert not list(empty_index_cache.iterdir())
+
+
+def test_release_versions_repeated_after_temporary_error(
+    empty_index_cache: Path, requests_mock: Mocker
+) -> None:
+    """Test if loading of release versions is repeated after a temporary error."""
+    catalog = {"links": [{"rel": "child", "href": "./2026-12-16.0/catalog.json"}]}
+    request = requests_mock.get(STAC_CATALOG_URL, [{"status_code": 429}, {"json": catalog}])
+
+    assert get_newest_release_version() == "2026-12-16.0"
+    assert request.call_count == 2

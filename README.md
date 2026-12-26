@@ -75,7 +75,7 @@ Required:
 
 - `fsspec (>=2021.04.0)` & `aiohttp (>=3.8.3)`: For accessing AWS S3 datasets in PyArrow and GitHub files for precalculated datasets
 
-- `tenacity (>=6.1.0)`: For repeating failed requests for precalculated datasets
+- `tenacity (>=6.1.0)`: For repeating failed requests for precalculated datasets and available releases
 
 - `geopy (>=2.0.0)`: For geocoding of strings
 

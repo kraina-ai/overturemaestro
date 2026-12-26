@@ -56,6 +56,8 @@ LFS_DIRECTORY_URL = (
     "https://raw.githubusercontent.com/kraina-ai/overturemaps-releases-indexes/main/"
 )
 
+STAC_CATALOG_URL = "https://stac.overturemaps.org/catalog.json"
+
 
 class ReleaseVersionNotSupportedError(ValueError): ...  # noqa: D101
 
@@ -683,6 +685,13 @@ def _parse_release_versions_from_stac_catalog(stac_catalog: dict[str, Any]) -> l
     ]
 
 
+@_retry_temporary_errors
+def _download_stac_catalog() -> Any:
+    response = requests.get(STAC_CATALOG_URL, allow_redirects=True)
+    response.raise_for_status()
+    return response.json()
+
+
 def _load_all_available_release_versions_from_stac() -> list[str]:  # pragma: no cover
     release_versions_cache_file = (
         get_global_release_cache_directory() / "_available_release_versions.json"
@@ -704,12 +713,7 @@ def _load_all_available_release_versions_from_stac() -> list[str]:  # pragma: no
     logger = get_pooch_logger()
     logger.setLevel("WARNING")
 
-    stac_catalog_response = requests.get(
-        "https://stac.overturemaps.org/catalog.json",
-        allow_redirects=True,
-    )
-    stac_catalog_response.raise_for_status()
-    release_versions = _parse_release_versions_from_stac_catalog(stac_catalog_response.json())
+    release_versions = _parse_release_versions_from_stac_catalog(_download_stac_catalog())
     if not release_versions or not all(release_versions):
         raise ValueError(
             "Cannot parse release versions from the STAC catalog."
