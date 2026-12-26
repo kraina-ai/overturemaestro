@@ -9,10 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `hierarchy_filter` parameter for raw and wide form functions, selecting features by names from the data hierarchy (theme, type, subtype, class, subclass and places categories) validated against the release, with named groups for the wide form producing a single column per group with the first matching name
+- Hierarchy index with all existing names for every type, used by both `hierarchy_filter` and the wide form, with levels detected from the dataset columns. Types missing in the published index are generated locally
+- `"auto"` value of `hierarchy_depth` in the wide form, matching the depth to every name selected in `hierarchy_filter`, or using all columns without the filter
+- Functions with the `for_hierarchy_filter` suffix, for raw and wide form, downloading data using only a filter and an area, without theme type pairs
+- `--hierarchy-filter` and `--hierarchy-filter-file` CLI options
+- Example notebook for the hierarchy filter
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 
 ### Changed
 
+- Places hierarchy is read from the release data instead of the external taxonomy file. Categories which aren't a primary category of any place, or a parent of one, are no longer available
+- Wide form hierarchy levels are read from the hierarchy index of a given release instead of being hardcoded, `hierachy_columns` has been removed from `WideFormDefinition`
+- Wide form index has been replaced with the hierarchy index. Its functions have been moved from `overturemaestro.advanced_functions.wide_form` to `overturemaestro.hierarchy_index` and renamed, e.g. `load_hierarchy_release_index`, and its directory name changed from `wide_form_release_indexes` to `hierarchy_release_indexes`, both in the cache and in the repository with published indexes
 - Bumped minimal `typer` version to `0.18.0`, since older versions mishandle CLI usage errors with `click>=8.2.0` (traceback instead of an error message, missing required arguments passed as `None`)
 
 ### Fixed
@@ -25,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `click` from the `cli` optional dependencies, since it's no longer imported directly
 - Unused `contextily` from the documentation dependencies
+- `tenacity` dependency, used only for downloading the external places taxonomy
 
 ## [0.8.0] - 2026-11-08
 
