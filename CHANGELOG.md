@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Always empty wide form columns, e.g. `buildings|building`, returned for `hierarchy_filter` with a numeric or `None` `hierarchy_depth`, for types with features without all hierarchy levels
+
 ## [0.9.1] - 2026-12-27
 
 ### Added
