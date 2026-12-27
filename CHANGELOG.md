@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Dictionary with theme type pairs as keys in the `pyarrow_filters` parameter, matched to the downloaded types, so it can be used together with `hierarchy_filter` without theme type pairs. Functions with the `for_hierarchy_filter` suffix accept it as well
+
 ## [0.9.0] - 2026-12-27
 
 ### Added
