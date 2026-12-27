@@ -153,6 +153,14 @@ def _descendant_categories(category: str) -> set[str]:
     {("buildings", "building"): [HierarchySelection()]},
 )  # type: ignore
 @P.case(
+    "Cut off themes",
+    dict.fromkeys(("addresses", "base", "buildings", "divisions", "places"), False),
+    {
+        ("transportation", "connector"): [HierarchySelection()],
+        ("transportation", "segment"): [HierarchySelection()],
+    },
+)  # type: ignore
+@P.case(
     "Cut off type in a selected theme",
     {"transportation": [True, {"segment": False}]},
     {("transportation", "connector"): [WHOLE_TYPE]},
