@@ -153,6 +153,11 @@ def _descendant_categories(category: str) -> set[str]:
     {("buildings", "building"): [HierarchySelection()]},
 )  # type: ignore
 @P.case(
+    "Cut off type in a selected theme",
+    {"transportation": [True, {"segment": False}]},
+    {("transportation", "connector"): [WHOLE_TYPE]},
+)  # type: ignore
+@P.case(
     "Cut off places category from any level",
     {"places": {"place": {"food_and_drink": True, "bar": False}}},
     {
@@ -201,6 +206,14 @@ def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
     "Category selected inside a cut off branch",
     {"places": {"place": {"food_and_drink": False, "restaurant": True}}},
     "food_and_drink/restaurant can't be selected, because places/place/food_and_drink is cut off",
+)  # type: ignore
+@P.case(
+    "Name selected inside a cut off type",
+    {
+        "transportation": [{"segment": False}, {"segment": {"road": "primary"}}],
+        "base": "water",
+    },
+    "segment/road/primary can't be selected, because transportation/segment is cut off",
 )  # type: ignore
 @P.case("Null", {"base": {"water": None}}, "Unsupported hierarchy filter value")  # type: ignore
 @P.case("Number in list", {"base": ["water", 1]}, "Unsupported hierarchy filter value")  # type: ignore

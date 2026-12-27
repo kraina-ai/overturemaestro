@@ -142,7 +142,7 @@ def is_grouped_hierarchy_filter(
 def resolve_hierarchy_filter(
     hierarchy_filter: Union[HierarchyFilter, GroupedHierarchyFilter],
     release: str,
-    theme_type_pairs_scope: Optional[Iterable[tuple[str, str]]] = None,
+    theme_type_pairs_scope: Optional[Sequence[tuple[str, str]]] = None,
 ) -> dict[tuple[str, str], list[HierarchySelection]]:
     """
     Validate the filter against the release hierarchy and find selections per type.
@@ -178,7 +178,7 @@ def resolve_hierarchy_filter(
 def resolve_single_hierarchy_filter(
     hierarchy_filter: HierarchyFilter,
     release: str,
-    theme_type_pairs_scope: Optional[Iterable[tuple[str, str]]] = None,
+    theme_type_pairs_scope: Optional[Sequence[tuple[str, str]]] = None,
 ) -> ResolvedHierarchyFilter:
     """
     Validate the filter without groups and find a selection per type.
@@ -204,18 +204,18 @@ def resolve_single_hierarchy_filter(
     resolved_filter = {}
     for theme_type_pair, paths in selected.items():
         excluded_paths = _collapse_paths(sorted(excluded.get(theme_type_pair, [])))
-        if () in excluded_paths:
-            continue
         for path in paths:
             for excluded_path in excluded_paths:
-                if _is_under(path, excluded_path):
+                # the whole type can be selected by its theme, so it can be still cut off
+                if path and _is_under(path, excluded_path):
                     raise ValueError(
                         f"{'/'.join((*theme_type_pair, *path))} can't be selected, because"
                         f" {'/'.join((*theme_type_pair, *excluded_path))} is cut off with False."
                     )
-        resolved_filter[theme_type_pair] = HierarchySelection(
-            _collapse_paths(paths), excluded_paths
-        )
+        if () not in excluded_paths:
+            resolved_filter[theme_type_pair] = HierarchySelection(
+                _collapse_paths(paths), excluded_paths
+            )
 
     if not resolved_filter:
         raise ValueError("Hierarchy filter doesn't select anything.")
@@ -229,7 +229,7 @@ def apply_hierarchy_filter(
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]],
     release: str,
     include_alternate_categories: bool,
-    theme_type_pairs_scope: Optional[Iterable[tuple[str, str]]] = None,
+    theme_type_pairs_scope: Optional[Sequence[tuple[str, str]]] = None,
 ) -> tuple[
     list[tuple[str, str]],
     Optional[list[Optional[pc.Expression]]],
