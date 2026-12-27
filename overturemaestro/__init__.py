@@ -27,7 +27,7 @@ from overturemaestro.release_index import (
 )
 
 __app_name__ = "OvertureMaestro"
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
     "convert_bounding_box_to_geodataframe",

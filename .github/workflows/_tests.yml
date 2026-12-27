@@ -63,3 +63,22 @@ jobs:
             token: ${{ secrets.CODECOV_TOKEN }}
           attempt_limit: 100
           attempt_delay: 10000
+
+  run-benchmark:
+    # Uses almost all of the runner memory, so it runs once, apart from the tests matrix
+    name: Run benchmark tests 🏋️
+    runs-on: ubuntu-latest
+    env:
+      COLUMNS: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install pdm
+        run: pip install pdm
+      - name: Install overturemaestro and tests dependencies
+        run: pdm install --frozen-lockfile -G cli -dG test --skip=post_install
+      - name: Run benchmark tests with pytest
+        run: pdm run pytest -v -s --durations=20 tests/benchmark
