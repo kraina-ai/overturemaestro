@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-27
+
 ### Added
 
 - Dictionary with theme type pairs as keys in the `pyarrow_filters` parameter, matched to the downloaded types, so it can be used together with `hierarchy_filter` without theme type pairs. Functions with the `for_hierarchy_filter` suffix accept it as well
@@ -314,7 +316,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functions for downloading the data using generated indexes
 - Function for displaying available theme and type values
 
-[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.0...HEAD
+[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.1...HEAD
+
+[0.9.1]: https://github.com/kraina-ai/overturemaestro/compare/0.9.0...0.9.1
 
 [0.9.0]: https://github.com/kraina-ai/overturemaestro/compare/0.8.0...0.9.0
 
