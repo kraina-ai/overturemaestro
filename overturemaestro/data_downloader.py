@@ -5,6 +5,7 @@ Functions used to download Overture Maps data before local filtering.
 """
 
 import multiprocessing
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Union, cast, overload
 
@@ -36,6 +37,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 PYARROW_EXPRESSION = tuple[Any, Any, Any]
 PYARROW_FILTER = Union["Expression", list[PYARROW_EXPRESSION], list[list[PYARROW_EXPRESSION]]]
+PYARROW_FILTERS = Union[
+    list[Optional[PYARROW_FILTER]], Mapping[tuple[str, str], Optional[PYARROW_FILTER]]
+]
 
 __all__ = [
     "download_data",
@@ -48,7 +52,7 @@ def download_data_for_multiple_types(
     theme_type_pairs: Optional[list[tuple[str, str]]],
     geometry_filter: "BaseGeometry",
     *,
-    pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]],
+    pyarrow_filters: Optional[PYARROW_FILTERS],
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]],
     compression: str = PARQUET_COMPRESSION,
@@ -68,7 +72,7 @@ def download_data_for_multiple_types(
     geometry_filter: "BaseGeometry",
     release: str,
     *,
-    pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]],
+    pyarrow_filters: Optional[PYARROW_FILTERS],
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]],
     compression: str = PARQUET_COMPRESSION,
@@ -88,7 +92,7 @@ def download_data_for_multiple_types(
     geometry_filter: "BaseGeometry",
     release: Optional[str] = None,
     *,
-    pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]],
+    pyarrow_filters: Optional[PYARROW_FILTERS],
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]],
     compression: str = PARQUET_COMPRESSION,
@@ -108,7 +112,7 @@ def download_data_for_multiple_types(
     geometry_filter: "BaseGeometry",
     release: Optional[str] = None,
     *,
-    pyarrow_filters: Optional[list[Optional[PYARROW_FILTER]]] = None,
+    pyarrow_filters: Optional[PYARROW_FILTERS] = None,
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]] = None,
     columns_to_download: Optional[list[Optional[list[str]]]] = None,
     compression: str = PARQUET_COMPRESSION,
@@ -129,9 +133,11 @@ def download_data_for_multiple_types(
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
-        pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
-            expressions used to filter specific theme type pair. Must be the same length as the list
-            of theme type pairs. Defaults to None.
+        pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
+            specific theme type pairs. Can be a list of the same length as the list of theme type
+            pairs, or a dictionary with theme type pairs as keys. Pairs missing in the dictionary
+            aren't filtered and unused ones are ignored, but they have to exist in the release.
+            Defaults to None.
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
+- Dictionary with theme type pairs as keys in the `pyarrow_filters` parameter, matched to the downloaded types, so it can be used together with `hierarchy_filter` without theme type pairs. Functions with the `for_hierarchy_filter` suffix accept it as well
 
 ### Fixed
 

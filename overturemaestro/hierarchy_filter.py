@@ -224,7 +224,7 @@ def resolve_single_hierarchy_filter(
 
 def apply_hierarchy_filter(
     theme_type_pairs: Optional[list[tuple[str, str]]],
-    pyarrow_filters: Optional[Sequence[Optional[Any]]],
+    pyarrow_filters: Optional[Union[Sequence[Optional[Any]], Mapping[tuple[str, str], Any]]],
     hierarchy_filter: Optional[Union[HierarchyFilter, GroupedHierarchyFilter]],
     release: str,
     include_alternate_categories: bool,
@@ -239,6 +239,7 @@ def apply_hierarchy_filter(
 
     Without theme type pairs, the pairs from the hierarchy filter are used. Otherwise, the hierarchy
     filter can only narrow down given pairs and the pairs missing in the filter are kept whole.
+    Pyarrow filters from a dictionary are matched to the used pairs, others are only validated.
 
     Returns:
         tuple: Theme type pairs, pyarrow filters per pair and the resolved hierarchy filter.
@@ -246,16 +247,24 @@ def apply_hierarchy_filter(
     if hierarchy_filter is None:
         if theme_type_pairs is None:
             raise ValueError("Theme type pairs are required without a hierarchy filter.")
+        if isinstance(pyarrow_filters, Mapping):
+            pyarrow_filters = _match_pyarrow_filters(pyarrow_filters, theme_type_pairs, release)
         return theme_type_pairs, None if pyarrow_filters is None else list(pyarrow_filters), {}
 
     resolved_hierarchy_filter = resolve_hierarchy_filter(
         hierarchy_filter, release=release, theme_type_pairs_scope=theme_type_pairs_scope
     )
 
+    if isinstance(pyarrow_filters, Mapping):
+        if theme_type_pairs is None:
+            theme_type_pairs = list(resolved_hierarchy_filter.keys())
+        pyarrow_filters = _match_pyarrow_filters(pyarrow_filters, theme_type_pairs, release)
+
     if theme_type_pairs is None:
         if pyarrow_filters is not None:
             raise ValueError(
-                "Pyarrow filters require theme type pairs, since their order has to match."
+                "Pyarrow filters in a list require theme type pairs, since the order has to match."
+                " Use a dictionary with theme type pairs as keys instead."
             )
         theme_type_pairs = list(resolved_hierarchy_filter.keys())
     else:
@@ -311,6 +320,22 @@ def apply_hierarchy_filter(
         )
 
     return theme_type_pairs, combined_filters, resolved_hierarchy_filter
+
+
+def _match_pyarrow_filters(
+    pyarrow_filters: Mapping[tuple[str, str], Any],
+    theme_type_pairs: list[tuple[str, str]],
+    release: str,
+) -> list[Any]:
+    """Get pyarrow filters in the order of theme type pairs."""
+    available_pairs = get_available_theme_type_pairs(release=release)
+    wrong_keys = [key for key in pyarrow_filters if key not in available_pairs]
+    if wrong_keys:
+        raise ValueError(
+            "Keys of pyarrow filters must be theme type pairs available in release"
+            f" {release}, got {', '.join(map(repr, wrong_keys))}."
+        )
+    return [pyarrow_filters.get((theme, type)) for theme, type in theme_type_pairs]
 
 
 def hierarchy_filter_to_pyarrow_expression(
