@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     env:
       OS: ${{ matrix.os }}
       PYTHON: ${{ matrix.python-version }}
@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.10"]
+        python-version: ["3.11"]
     env:
       OS: ${{ matrix.os }}
       PYTHON: ${{ matrix.python-version }}
@@ -57,7 +57,7 @@ jobs:
       - name: Install pdm
         run: pip install pdm
       - name: Generate lock with oldest dependencies
-        run: pdm lock --lockfile pdm.oldest.lock --strategy no_cross_platform,direct_minimal_versions -G cli -dG test --python="==${{ matrix.python-version }}.*"
+        run: pdm lock --lockfile pdm.oldest.lock --strategy direct_minimal_versions -G cli -dG test --python="==${{ matrix.python-version }}.*"
       - name: Install overturemaestro and tests dependencies
         run: pdm install --lockfile pdm.oldest.lock -G cli -dG test --skip=post_install
       - name: Run tests with pytest
@@ -75,7 +75,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.10"
+          python-version: "3.11"
       - uses: actions/cache@v5
         with:
           path: ~/.cache/pip
