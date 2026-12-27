@@ -38,11 +38,15 @@ from overturemaestro.functions import (
     convert_geometry_to_parquet_for_multiple_types,
 )
 from overturemaestro.hierarchy_filter import (
+    HierarchySelection,
     _get_category_paths,
     _to_path,
+    apply_hierarchy_filter,
     hierarchy_filter_to_pyarrow_expression,
+    hierarchy_filter_to_sql_condition,
     hierarchy_filter_to_sql_value,
     resolve_hierarchy_filter,
+    resolve_single_hierarchy_filter,
 )
 from overturemaestro.hierarchy_index import (
     _generate_index_file,
@@ -55,6 +59,8 @@ from tests.conftest import TEST_RELEASE_VERSION
 # Monaco, bigger than the default test bounding box to have features in every tested category
 GEOMETRY = box(7.416, 43.725, 7.4295, 43.7385)
 BIG_ROADS = {"transportation": {"segment": {"road": ["primary", "secondary"]}}}
+BIG_ROADS_SELECTION = HierarchySelection((("road", "primary"), ("road", "secondary")))
+WHOLE_TYPE = HierarchySelection(((),))
 
 
 def _descendant_categories(category: str) -> set[str]:
@@ -69,35 +75,42 @@ def _descendant_categories(category: str) -> set[str]:
 @P.case(
     "Whole theme",
     {"buildings": True},
-    {("buildings", "building"): None, ("buildings", "building_part"): None},
+    {("buildings", "building"): [WHOLE_TYPE], ("buildings", "building_part"): [WHOLE_TYPE]},
 )  # type: ignore
-@P.case("Type as string", {"base": "water"}, {("base", "water"): None})  # type: ignore
+@P.case("Type as string", {"base": "water"}, {("base", "water"): [WHOLE_TYPE]})  # type: ignore
 @P.case(
     "Type outside of the wide form",
     {"divisions": {"division_boundary": ["region", {"country": "maritime"}]}},
-    {("divisions", "division_boundary"): [("region",), ("country", "maritime")]},
+    {
+        ("divisions", "division_boundary"): [
+            HierarchySelection((("region",), ("country", "maritime")))
+        ]
+    },
 )  # type: ignore
-@P.case("Type in list", {"base": ["water"]}, {("base", "water"): None})  # type: ignore
-@P.case("Type in dict", {"base": {"water": True}}, {("base", "water"): None})  # type: ignore
+@P.case("Type in list", {"base": ["water"]}, {("base", "water"): [WHOLE_TYPE]})  # type: ignore
+@P.case("Type in dict", {"base": {"water": True}}, {("base", "water"): [WHOLE_TYPE]})  # type: ignore
 @P.case(
     "Nested names",
     BIG_ROADS,
-    {("transportation", "segment"): [("road", "primary"), ("road", "secondary")]},
+    {("transportation", "segment"): [BIG_ROADS_SELECTION]},
 )  # type: ignore
 @P.case(
     "List with strings and dicts",
     {"base": ["water", {"infrastructure": ["bridge"]}]},
-    {("base", "water"): None, ("base", "infrastructure"): [("bridge",)]},
+    {
+        ("base", "water"): [WHOLE_TYPE],
+        ("base", "infrastructure"): [HierarchySelection((("bridge",),))],
+    },
 )  # type: ignore
 @P.case(
     "Whole type overrides names",
     {"base": ["water", {"water": ["lake"]}]},
-    {("base", "water"): None},
+    {("base", "water"): [WHOLE_TYPE]},
 )  # type: ignore
 @P.case(
     "Places categories from any level are collapsed",
     {"places": {"place": ["food_and_drink", "restaurant", "pizza_restaurant"]}},
-    {("places", "place"): [("food_and_drink",)]},
+    {("places", "place"): [HierarchySelection((("food_and_drink",),))]},
 )  # type: ignore
 @P.case(
     "Groups are merged",
@@ -107,8 +120,65 @@ def _descendant_categories(category: str) -> set[str]:
         "roads": BIG_ROADS,
     },
     {
-        ("places", "place"): [("food_and_drink",)],
-        ("transportation", "segment"): [("road", "primary"), ("road", "secondary")],
+        ("places", "place"): [HierarchySelection((("food_and_drink",),))],
+        ("transportation", "segment"): [BIG_ROADS_SELECTION],
+    },
+)  # type: ignore
+@P.case(
+    "Nested cut off branch",
+    {"transportation": {"segment": {"road": {"primary": {"link": False}}}}},
+    {("transportation", "segment"): [HierarchySelection((), (("road", "primary", "link"),))]},
+)  # type: ignore
+@P.case(
+    "Cut off branch inside a selected name",
+    {"transportation": {"segment": {"road": {"primary": [True, {"link": False}]}}}},
+    {
+        ("transportation", "segment"): [
+            HierarchySelection((("road", "primary"),), (("road", "primary", "link"),))
+        ]
+    },
+)  # type: ignore
+@P.case(
+    "Cut off branches with a selected name on the same level",
+    {"transportation": {"segment": {"road": ["primary", {"secondary": False}]}}},
+    {
+        ("transportation", "segment"): [
+            HierarchySelection((("road", "primary"),), (("road", "secondary"),))
+        ]
+    },
+)  # type: ignore
+@P.case(
+    "Cut off type",
+    {"buildings": {"building_part": False}},
+    {("buildings", "building"): [HierarchySelection()]},
+)  # type: ignore
+@P.case(
+    "Cut off places category from any level",
+    {"places": {"place": {"food_and_drink": True, "bar": False}}},
+    {
+        ("places", "place"): [
+            HierarchySelection(
+                (("food_and_drink",),),
+                (("food_and_drink", "alcoholic_beverage_venue", "bar"),),
+            )
+        ]
+    },
+)  # type: ignore
+@P.case(
+    "Groups with different cut off branches aren't merged",
+    {
+        "all": {"places": {"place": ["food_and_drink"]}},
+        "restaurants": {"places": {"place": ["restaurant"]}},
+        "without_bars": {"places": {"place": {"food_and_drink": True, "bar": False}}},
+    },
+    {
+        ("places", "place"): [
+            HierarchySelection((("food_and_drink",),)),
+            HierarchySelection(
+                (("food_and_drink",),),
+                (("food_and_drink", "alcoholic_beverage_venue", "bar"),),
+            ),
+        ]
     },
 )  # type: ignore
 def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
@@ -118,7 +188,21 @@ def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
 
 @P.parameters("hierarchy_filter", "message")  # type: ignore
 @P.case("Empty", {}, "doesn't select anything")  # type: ignore
-@P.case("False value", {"base": False}, "Unsupported hierarchy filter value")  # type: ignore
+@P.case("Empty group", {"a": {"base": True}, "b": {}}, "doesn't select anything")  # type: ignore
+@P.case("Everything cut off", {"places": {"place": False}}, "doesn't select anything")  # type: ignore
+@P.case("Empty type", {"base": {"water": {}}}, "doesn't select anything")  # type: ignore
+@P.case("False in list", {"base": [False]}, "Unsupported hierarchy filter value")  # type: ignore
+@P.case(
+    "Unknown cut off name",
+    {"transportation": {"segment": {"road": {"primry": False}}}},
+    "'primry' isn't under transportation/segment/road",
+)  # type: ignore
+@P.case(
+    "Category selected inside a cut off branch",
+    {"places": {"place": {"food_and_drink": False, "restaurant": True}}},
+    "food_and_drink/restaurant can't be selected, because places/place/food_and_drink is cut off",
+)  # type: ignore
+@P.case("Null", {"base": {"water": None}}, "Unsupported hierarchy filter value")  # type: ignore
 @P.case("Number in list", {"base": ["water", 1]}, "Unsupported hierarchy filter value")  # type: ignore
 @P.case("Wrong type", {"base": {"wrong_type": True}}, "isn't an available type")  # type: ignore
 @P.case(
@@ -151,7 +235,7 @@ def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
 @P.case(
     "Nested places categories",
     {"places": {"place": {"food_and_drink": ["restaurant"]}}},
-    "flat list",
+    "without nesting",
 )  # type: ignore
 @P.case("Unknown places category", {"places": {"place": ["eat_and_drink"]}}, "isn't a category")  # type: ignore
 def test_wrong_hierarchy_filter(hierarchy_filter: Any, message: str) -> None:
@@ -298,12 +382,61 @@ def test_places_expression(include_alternate_categories: bool, expected_ids: lis
     expression = hierarchy_filter_to_pyarrow_expression(
         "places",
         "place",
-        [("food_and_drink", "restaurant")],
+        HierarchySelection((("food_and_drink", "restaurant"),)),
         TEST_RELEASE_VERSION,
         include_alternate_categories=include_alternate_categories,
     )
 
     assert ds.dataset(table).to_table(filter=expression)["id"].to_pylist() == expected_ids
+
+
+@P.parameters("place_filter", "include_alternate_categories", "expected_ids")  # type: ignore
+@P.case(
+    "Whole type",
+    {"bar": False},
+    True,
+    ["restaurant", "museum_with_bar", "museum_with_restaurant", "missing"],
+)  # type: ignore
+@P.case("Selected parent", {"food_and_drink": True, "bar": False}, False, ["restaurant"])  # type: ignore
+@P.case(
+    "Selected parent with alternates",
+    {"food_and_drink": True, "bar": False},
+    True,
+    ["restaurant", "museum_with_bar", "museum_with_restaurant"],
+)  # type: ignore
+def test_cut_off_places(
+    place_filter: Any, include_alternate_categories: bool, expected_ids: list[str]
+) -> None:
+    """Test if places are cut off by the primary category, the same way in PyArrow and DuckDB."""
+    places = pa.table(
+        {
+            "id": ["restaurant", "bar", "museum_with_bar", "museum_with_restaurant", "missing"],
+            "taxonomy": [
+                {"primary": "restaurant", "alternates": None},
+                {"primary": "bar", "alternates": ["restaurant"]},
+                {"primary": "museum", "alternates": ["bar"]},
+                {"primary": "museum", "alternates": ["bar", "restaurant"]},
+                None,
+            ],
+        }
+    )
+    _, pyarrow_filters, resolved_filter = apply_hierarchy_filter(
+        theme_type_pairs=None,
+        pyarrow_filters=None,
+        hierarchy_filter={"places": {"place": place_filter}},
+        release=TEST_RELEASE_VERSION,
+        include_alternate_categories=include_alternate_categories,
+    )
+    assert pyarrow_filters is not None
+    pyarrow_result = ds.dataset(places).to_table(filter=pyarrow_filters[0])
+    assert pyarrow_result["id"].to_pylist() == expected_ids
+
+    [selection] = resolved_filter[("places", "place")]
+    condition = hierarchy_filter_to_sql_condition(
+        "places", "place", selection, TEST_RELEASE_VERSION, include_alternate_categories
+    )
+    duckdb_result = duckdb.sql(f"SELECT id FROM places WHERE {condition}").fetchall()
+    assert [place_id for (place_id,) in duckdb_result] == expected_ids
 
 
 @P.parameters("hierarchy_filter")  # type: ignore
@@ -336,6 +469,165 @@ def test_raw_filter_matches_manual_filtering(test_release_version: str) -> None:
 
     assert len(big_roads) > 0
     assert set(big_roads.index) == set(expected_ids)
+
+
+def test_cut_off_branches(test_release_version: str) -> None:
+    """Test if only the cut off names are missing and features without a name are kept."""
+    download = partial(
+        convert_geometry_to_parquet_for_multiple_types,
+        [("transportation", "segment")],
+        GEOMETRY,
+        release=test_release_version,
+    )
+    segments = pq.ParquetFile(download()[0]).read(columns=["id", "subtype", "class", "subclass"])
+    df = segments.to_pandas().set_index("id")
+    is_road, is_link = df["subtype"] == "road", df["subclass"] == "link"
+    is_primary, is_secondary = df["class"] == "primary", df["class"] == "secondary"
+
+    without_primary_links: Any = {"road": {"primary": [True, {"link": False}]}}
+    assert (is_primary & is_link).any()
+    assert set(
+        pq.ParquetFile(
+            download(hierarchy_filter={"transportation": {"segment": without_primary_links}})[0]
+        )
+        .read(columns=["id"])["id"]
+        .to_pylist()
+    ) == set(df[is_primary & ~is_link].index)
+
+    # all filters are checked on the downloaded data
+    filters: list[tuple[Any, pd.Series]] = [
+        (without_primary_links, is_primary & ~is_link),
+        ({"road": {"primary": {"link": False}}}, ~(is_primary & is_link)),
+        ({"road": [True, {"primary": {"link": False}}]}, is_road & ~(is_primary & is_link)),
+        (
+            {"road": ["primary", {"secondary": [True, {"link": False}]}]},
+            is_primary | is_secondary & ~is_link,
+        ),
+        ({"road": ["primary", {"secondary": {"link": False}}]}, is_primary),
+        ({"road": ["primary", {"secondary": False}]}, is_primary),
+        ({"road": {"primary": False, "secondary": False}}, ~is_primary & ~is_secondary),
+        ({"road": False}, ~is_road),
+    ]
+    for segment_filter, is_expected in filters:
+        _, pyarrow_filters, resolved_filter = apply_hierarchy_filter(
+            theme_type_pairs=None,
+            pyarrow_filters=None,
+            hierarchy_filter={"transportation": {"segment": segment_filter}},
+            release=test_release_version,
+            include_alternate_categories=False,
+        )
+        assert pyarrow_filters is not None
+        pyarrow_result = ds.dataset(segments).to_table(filter=pyarrow_filters[0])
+
+        [selection] = resolved_filter[("transportation", "segment")]
+        condition = hierarchy_filter_to_sql_condition(
+            "transportation", "segment", selection, test_release_version, False
+        )
+        duckdb_result = duckdb.sql(f"SELECT id FROM segments WHERE {condition}").fetchall()
+
+        expected_ids = df[is_expected].index.to_list()
+        assert expected_ids
+        assert pyarrow_result["id"].to_pylist() == expected_ids
+        assert sorted(duckdb_result) == sorted((segment_id,) for segment_id in expected_ids)
+
+
+def test_cut_off_places_category(test_release_version: str) -> None:
+    """Test if places are removed by the primary category, without changing other values."""
+    cut_off_categories = _descendant_categories("vehicle_service")
+    all_places = convert_geometry_to_geodataframe(
+        "places", "place", GEOMETRY, release=test_release_version
+    )
+    primary_categories = all_places["taxonomy"].str.get("primary")
+    place_filter = {"vehicle_service": False}
+
+    places = convert_geometry_to_geodataframe(
+        "places",
+        "place",
+        GEOMETRY,
+        release=test_release_version,
+        hierarchy_filter=place_filter,
+    )
+    assert primary_categories.isna().any()
+    assert set(places.index) == set(all_places[~primary_categories.isin(cut_off_categories)].index)
+
+    for hierarchy_depth in (1, "auto"):
+        full_df, filtered_df = (
+            pq.ParquetFile(
+                convert_geometry_to_wide_form_parquet(
+                    "places",
+                    "place",
+                    GEOMETRY,
+                    release=test_release_version,
+                    hierarchy_depth=hierarchy_depth,
+                    hierarchy_filter=wide_form_filter,
+                    include_all_possible_columns=True,
+                )
+            )
+            .read()
+            .to_pandas()
+            .set_index("id")
+            .drop(columns="geometry")
+            .sort_index()
+            for wide_form_filter in (None, place_filter)
+        )
+        assert len(filtered_df) < len(full_df)
+        assert filtered_df.equals(full_df[full_df.index.isin(places.index)])
+
+
+def test_wide_form_cut_off_branch(test_release_version: str) -> None:
+    """Test if cut off names remove features from columns and groups, but keep the columns."""
+    without_links = {
+        "transportation": {"segment": {"road": {"secondary": [True, {"link": False}]}}}
+    }
+    secondary = "transportation|segment|road|secondary"
+
+    def _load(hierarchy_filter: Any, **kwargs: Any) -> pd.DataFrame:
+        path = convert_geometry_to_wide_form_parquet_for_all_types(
+            GEOMETRY, release=test_release_version, hierarchy_filter=hierarchy_filter, **kwargs
+        )
+        return pq.ParquetFile(path).read().to_pandas().set_index("id").drop(columns="geometry")
+
+    all_roads = _load({"transportation": {"segment": {"road": "secondary"}}}, hierarchy_depth=None)
+    assert list(all_roads.columns) == [secondary, f"{secondary}|link"]
+    links = set(all_roads[all_roads[f"{secondary}|link"]].index)
+    assert links
+
+    for hierarchy_depth, expected_columns in (
+        ("auto", [secondary]),
+        (None, [secondary, f"{secondary}|link"]),
+    ):
+        roads = _load(
+            without_links, hierarchy_depth=hierarchy_depth, include_all_possible_columns=True
+        )
+        assert list(roads.columns) == expected_columns
+        assert roads[secondary].all()
+        assert set(roads.index) == set(all_roads.index) - links
+
+    # links are downloaded for the second group, but they can't be used in the first one
+    groups = _load({"without_links": without_links, "big_roads": BIG_ROADS})
+    assert links.issubset(groups.index)
+    assert set(groups["without_links"].dropna()) == {secondary}
+    assert set(groups["without_links"].dropna().index) == set(roads.index)
+
+
+@P.parameters("hierarchy_filter")  # type: ignore
+@P.case("Type", {"base": {"water": False, "land": True}})  # type: ignore
+@P.case("Theme", {"base": False, "buildings": True})  # type: ignore
+def test_cut_off_theme_type_pair(hierarchy_filter: Any) -> None:
+    """Test if a cut off type isn't downloaded whole like the pairs missing in the filter."""
+    with pytest.raises(ValueError, match="base/water is given in theme type pairs"):
+        apply_hierarchy_filter(
+            theme_type_pairs=[
+                ("base", "water"),
+                ("base", "land"),
+                ("buildings", "building"),
+                ("buildings", "building_part"),
+            ],
+            pyarrow_filters=None,
+            hierarchy_filter=hierarchy_filter,
+            release=TEST_RELEASE_VERSION,
+            include_alternate_categories=False,
+        )
 
 
 def test_raw_places_filter_selects_descendants(test_release_version: str) -> None:
@@ -716,11 +1008,11 @@ def test_first_matching_name(include_alternate_categories: bool, expected: list[
             ]
         }
     )
-    paths = resolve_hierarchy_filter(
-        {"group": {"places": {"place": ["restaurant", "bar"]}}}, release=TEST_RELEASE_VERSION
+    selection = resolve_single_hierarchy_filter(
+        {"places": {"place": ["restaurant", "bar"]}}, release=TEST_RELEASE_VERSION
     )[("places", "place")]
     value = hierarchy_filter_to_sql_value(
-        "places", "place", paths, TEST_RELEASE_VERSION, include_alternate_categories
+        "places", "place", selection, TEST_RELEASE_VERSION, include_alternate_categories
     )
     result = duckdb.sql(f"SELECT {value} AS name FROM places").fetchall()
 

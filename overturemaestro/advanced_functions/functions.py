@@ -168,16 +168,16 @@ def convert_geometry_to_wide_form_parquet(
         hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If "auto", will use
             a single column per name selected in the hierarchy filter, or all available columns
-            without the filter. If None, will always use all available columns.
+            without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features and wide form columns, e.g.
             `["bridge", "power"]` for base/infrastructure or `{"road": ["primary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match all their
-            descendants. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match all their descendants. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -344,16 +344,16 @@ def convert_geometry_to_wide_form_geodataframe(
         hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If "auto", will use
             a single column per name selected in the hierarchy filter, or all available columns
-            without the filter. If None, will always use all available columns.
+            without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features and wide form columns, e.g.
             `["bridge", "power"]` for base/infrastructure or `{"road": ["primary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match all their
-            descendants. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match all their descendants. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -509,7 +509,7 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
@@ -518,12 +518,13 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
             Names from the data hierarchy starting from the theme used to select and filter
             features and wide form columns, e.g.
             `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. If provided, only
-            the types from the filter are downloaded. Levels can't be skipped, except for places
-            categories, which are passed as a flat list of names from any taxonomy level and match
-            all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
-            column per group instead of the hierarchy columns, with the first name from the group
-            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
+            the types from the filter are downloaded. `False` cuts off a name with everything below
+            it. Levels can't be skipped, except for places categories, which are passed without
+            nesting, as names from any taxonomy level and match all their descendants. With named
+            groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a
+            single text column per group instead of the hierarchy columns, with the first name from
+            the group matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to
+            None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -683,7 +684,7 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
@@ -691,14 +692,15 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features and wide form columns, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match all their descendants. If theme type pairs are None, they
-            are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
-            named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single text column per group instead of the hierarchy columns, with the first name
-            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Theme type pairs missing in all groups are skipped then. Defaults to None.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match all their
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Theme type pairs
+            missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -867,16 +869,16 @@ def convert_bounding_box_to_wide_form_parquet(
         hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If "auto", will use
             a single column per name selected in the hierarchy filter, or all available columns
-            without the filter. If None, will always use all available columns.
+            without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow
             expression used to filter specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features and wide form columns, e.g.
             `["bridge", "power"]` for base/infrastructure or `{"road": ["primary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match all their
-            descendants. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match all their descendants. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1040,7 +1042,7 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
@@ -1049,12 +1051,13 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
             Names from the data hierarchy starting from the theme used to select and filter
             features and wide form columns, e.g.
             `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. If provided, only
-            the types from the filter are downloaded. Levels can't be skipped, except for places
-            categories, which are passed as a flat list of names from any taxonomy level and match
-            all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
-            column per group instead of the hierarchy columns, with the first name from the group
-            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
+            the types from the filter are downloaded. `False` cuts off a name with everything below
+            it. Levels can't be skipped, except for places categories, which are passed without
+            nesting, as names from any taxonomy level and match all their descendants. With named
+            groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a
+            single text column per group instead of the hierarchy columns, with the first name from
+            the group matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to
+            None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1222,7 +1225,7 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
@@ -1230,14 +1233,15 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features and wide form columns, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match all their descendants. If theme type pairs are None, they
-            are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
-            named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single text column per group instead of the hierarchy columns, with the first name
-            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Theme type pairs missing in all groups are skipped then. Defaults to None.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match all their
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Theme type pairs
+            missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1405,16 +1409,16 @@ def convert_bounding_box_to_wide_form_geodataframe(
         hierarchy_depth (HierarchyDepth, optional): Depth used to calculate how many hierarchy
             columns should be used to generate the wide form of the data. If "auto", will use
             a single column per name selected in the hierarchy filter, or all available columns
-            without the filter. If None, will always use all available columns.
+            without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTER], optional): A pyarrow expression used to filter
             specific theme type pair. Defaults to None.
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features and wide form columns, e.g.
             `["bridge", "power"]` for base/infrastructure or `{"road": ["primary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match all their
-            descendants. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match all their descendants. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1570,7 +1574,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
@@ -1579,12 +1583,13 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
             Names from the data hierarchy starting from the theme used to select and filter
             features and wide form columns, e.g.
             `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. If provided, only
-            the types from the filter are downloaded. Levels can't be skipped, except for places
-            categories, which are passed as a flat list of names from any taxonomy level and match
-            all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
-            column per group instead of the hierarchy columns, with the first name from the group
-            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
+            the types from the filter are downloaded. `False` cuts off a name with everything below
+            it. Levels can't be skipped, except for places categories, which are passed without
+            nesting, as names from any taxonomy level and match all their descendants. With named
+            groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a
+            single text column per group instead of the hierarchy columns, with the first name from
+            the group matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to
+            None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1744,7 +1749,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
@@ -1752,14 +1757,15 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features and wide form columns, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match all their descendants. If theme type pairs are None, they
-            are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
-            named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single text column per group instead of the hierarchy columns, with the first name
-            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Theme type pairs missing in all groups are skipped then. Defaults to None.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match all their
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Theme type pairs
+            missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -1839,9 +1845,10 @@ def convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features and wide form
             columns, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat list
-            of names from any taxonomy level and match all their descendants. With named groups,
-            e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match all their descendants. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
             column per group instead of the hierarchy columns, with the first name from the group
             matching the feature, e.g. `places|place|food_and_drink`, or null.
         geometry_filter (BaseGeometry): Geometry used to filter data.
@@ -1937,9 +1944,10 @@ def convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter(
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features and wide form
             columns, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat list
-            of names from any taxonomy level and match all their descendants. With named groups,
-            e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match all their descendants. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
             column per group instead of the hierarchy columns, with the first name from the group
             matching the feature, e.g. `places|place|food_and_drink`, or null.
         geometry_filter (BaseGeometry): Geometry used to filter data.
@@ -2032,9 +2040,10 @@ def convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter(
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features and wide form
             columns, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat list
-            of names from any taxonomy level and match all their descendants. With named groups,
-            e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match all their descendants. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
             column per group instead of the hierarchy columns, with the first name from the group
             matching the feature, e.g. `places|place|food_and_drink`, or null.
         bbox (tuple[float, float, float, float]): Bounding box used to filter data.
@@ -2130,9 +2139,10 @@ def convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter(
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features and wide form
             columns, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat list
-            of names from any taxonomy level and match all their descendants. With named groups,
-            e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match all their descendants. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
             column per group instead of the hierarchy columns, with the first name from the group
             matching the feature, e.g. `places|place|food_and_drink`, or null.
         bbox (tuple[float, float, float, float]): Bounding box used to filter data.

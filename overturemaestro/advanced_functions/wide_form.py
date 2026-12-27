@@ -48,13 +48,14 @@ from overturemaestro.elapsed_time_decorator import show_total_elapsed_time_decor
 from overturemaestro.hierarchy_filter import (
     GroupedHierarchyFilter,
     HierarchyFilter,
+    HierarchySelection,
     ResolvedHierarchyFilter,
     apply_hierarchy_filter,
     filter_wide_column_definitions,
     hierarchy_filter_to_sql_condition,
     hierarchy_filter_to_sql_value,
     is_grouped_hierarchy_filter,
-    resolve_hierarchy_filter,
+    resolve_single_hierarchy_filter,
 )
 from overturemaestro.hierarchy_index import PLACES_CATEGORY_COLUMN, load_hierarchy_release_index
 from overturemaestro.release_index import (
@@ -77,8 +78,8 @@ HierarchyDepth = Union[int, Literal["auto"], None]
 """
 Number of hierarchy columns used in the wide form.
 
-`"auto"` follows the names from the hierarchy filter (or uses all columns without it) and `None`
-always uses all columns.
+`"auto"` follows the names selected in the hierarchy filter (or uses all columns without them) and
+`None` always uses all columns.
 """
 
 
@@ -155,7 +156,7 @@ def _transform_to_wide_form(
         wide_column_definitions_df,
         theme=theme,
         type=type,
-        hierarchy_paths=kwargs.get("hierarchy_paths"),
+        selection=kwargs.get("hierarchy_selection", HierarchySelection()),
         release=release_version,
     ).to_dict(orient="records")
 
@@ -262,13 +263,12 @@ def _get_hierarchy_filter_columns(
 ) -> dict[tuple[str, str], dict[str, ResolvedHierarchyFilter]]:
     """Get a single column per selected name, for filtered types with an automatic depth."""
     return {
-        pair: (
-            {"|".join(pair): {pair: None}}
-            if paths is None
-            else {"|".join((*pair, *path)): {pair: [path]} for path in sorted(paths)}
-        )
-        for pair, paths in resolved_hierarchy_filter.items()
-        if hierarchy_depths[pair] == "auto"
+        pair: {
+            "|".join((*pair, *path)): {pair: selection._replace(paths=(path,))}
+            for path in sorted(selection.paths)
+        }
+        for pair, selection in resolved_hierarchy_filter.items()
+        if hierarchy_depths[pair] == "auto" and selection.paths
     }
 
 
@@ -300,7 +300,7 @@ def _transform_to_hierarchy_groups(
                 value = hierarchy_filter_to_sql_value(
                     theme=theme,
                     type=type,
-                    hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
+                    selection=resolved_hierarchy_filter[(theme, type)],
                     release=release_version,
                     include_alternate_categories=include_alternate_categories,
                 )
@@ -312,7 +312,7 @@ def _transform_to_hierarchy_groups(
             condition = hierarchy_filter_to_sql_condition(
                 theme=theme,
                 type=type,
-                hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
+                selection=resolved_hierarchy_filter[(theme, type)],
                 release=release_version,
                 include_alternate_categories=include_alternate_categories,
             )
@@ -415,7 +415,7 @@ def _transform_poi_to_wide_form(
         ),
         theme=theme,
         type=type,
-        hierarchy_paths=kwargs.get("hierarchy_paths"),
+        selection=kwargs.get("hierarchy_selection", HierarchySelection()),
         release=release_version,
     )
 
@@ -785,22 +785,23 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
-            Names from the data hierarchy starting from the theme used to select and filter
-            features and wide form columns, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match all their descendants. If theme type pairs are None, they
-            are taken from the filter. Otherwise, the filter can only narrow down given pairs. With
-            named groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result
-            has a single text column per group instead of the hierarchy columns, with the first name
-            from the group matching the feature, e.g. `places|place|food_and_drink`, or null.
-            Theme type pairs missing in all groups are skipped then. Defaults to None.
+            Names from the data hierarchy starting from the theme used to select and filter features
+            and wide form columns, e.g.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match all their
+            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
+            the filter can only narrow down given pairs. With named groups, e.g.
+            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
+            column per group instead of the hierarchy columns, with the first name from the group
+            matching the feature, e.g. `places|place|food_and_drink`, or null. Theme type pairs
+            missing in all groups are skipped then. Defaults to None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.
@@ -844,7 +845,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             raise ValueError("Hierarchy depth can't be used with a grouped hierarchy filter.")
         _check_group_names(hierarchy_filter.keys())
         grouped_hierarchy_filter = {
-            group_name: resolve_hierarchy_filter(
+            group_name: resolve_single_hierarchy_filter(
                 cast("HierarchyFilter", group_filter),
                 release=release,
                 theme_type_pairs_scope=classified_theme_type_pairs,
@@ -852,7 +853,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             for group_name, group_filter in hierarchy_filter.items()
         }
 
-    theme_type_pairs, pyarrow_filters, resolved_hierarchy_filter = apply_hierarchy_filter(
+    theme_type_pairs, pyarrow_filters, merged_hierarchy_filter = apply_hierarchy_filter(
         theme_type_pairs=theme_type_pairs,
         pyarrow_filters=pyarrow_filters,
         hierarchy_filter=hierarchy_filter,
@@ -867,7 +868,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     if grouped_hierarchy_filter is not None:
         # features from types without any group would have only empty values
         is_pair_used = [
-            (theme_value, type_value) in resolved_hierarchy_filter
+            (theme_value, type_value) in merged_hierarchy_filter
             for theme_value, type_value in theme_type_pairs
         ]
         theme_type_pairs = list(compress(theme_type_pairs, is_pair_used))
@@ -886,23 +887,25 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
         if isinstance(depth, str) and depth != "auto":
             raise ValueError(f"Hierarchy depth must be a number, 'auto' or None, got {depth!r}.")
 
+    # there is always a single selection per type without groups
+    resolved_hierarchy_filter: ResolvedHierarchyFilter = (
+        {pair: selection for pair, (selection,) in merged_hierarchy_filter.items()}
+        if grouped_hierarchy_filter is None
+        else {}
+    )
     # columns ending at the names from the filter, for types with an automatic depth
-    filter_columns = (
-        {}
-        if grouped_hierarchy_filter is not None
-        else _get_hierarchy_filter_columns(
-            {
-                (theme_value, type_value): depth
-                for (theme_value, type_value), depth in zip(theme_type_pairs, hierarchy_depths)
-            },
-            resolved_hierarchy_filter,
-        )
+    filter_columns = _get_hierarchy_filter_columns(
+        {
+            (theme_value, type_value): depth
+            for (theme_value, type_value), depth in zip(theme_type_pairs, hierarchy_depths)
+        },
+        resolved_hierarchy_filter,
     )
     # other types have columns limited to the subtrees from the filter
     filter_subtrees = {
-        pair: sorted(paths)
-        for pair, paths in resolved_hierarchy_filter.items()
-        if grouped_hierarchy_filter is None and pair not in filter_columns and paths is not None
+        pair: selection
+        for pair, selection in resolved_hierarchy_filter.items()
+        if pair not in filter_columns and not selection.is_whole_type
     }
     # "auto" is already applied, so it means all available columns from now on
     numeric_hierarchy_depths = [None if depth == "auto" else depth for depth in hierarchy_depths]
@@ -1093,8 +1096,8 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                             working_directory=tmp_dir_path,
                             verbosity_mode=verbosity_mode,
                             places_use_primary_category_only=places_use_primary_category_only,
-                            hierarchy_paths=resolved_hierarchy_filter.get(
-                                (theme_value, type_value)
+                            hierarchy_selection=resolved_hierarchy_filter.get(
+                                (theme_value, type_value), HierarchySelection()
                             ),
                         )
 
@@ -1285,21 +1288,22 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
             calculate how many hierarchy columns should be used to generate the wide form of
             the data. Can be a single value or a list of values, one per theme type pair.
             If "auto", will use a single column per name selected in the hierarchy filter, or all
-            available columns without the filter. If None, will always use all available columns.
+            available columns without such names. If None, will always use all available columns.
             Defaults to "auto".
         pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
-            Names from the data hierarchy starting from the theme used to select and filter
-            features and wide form columns, e.g.
+            Names from the data hierarchy starting from the theme used to select and filter features
+            and wide form columns, e.g.
             `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. If provided, only
-            the types from the filter are downloaded. Levels can't be skipped, except for places
-            categories, which are passed as a flat list of names from any taxonomy level and match
-            all their descendants. With named groups, e.g.
-            `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a single text
-            column per group instead of the hierarchy columns, with the first name from the group
-            matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to None.
+            the types from the filter are downloaded. `False` cuts off a name with everything below
+            it. Levels can't be skipped, except for places categories, which are passed without
+            nesting, as names from any taxonomy level and match all their descendants. With named
+            groups, e.g. `{"food": {"places": {"place": ["food_and_drink"]}}}`, the result has a
+            single text column per group instead of the hierarchy columns, with the first name from
+            the group matching the feature, e.g. `places|place|food_and_drink`, or null. Defaults to
+            None.
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
             Remember to change compression level together with this parameter.

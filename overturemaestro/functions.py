@@ -151,9 +151,10 @@ def convert_geometry_to_parquet(
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
             for base/infrastructure or `{"road": ["primary", "secondary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match the primary
-            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match the primary category with all its descendants.
+            Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -349,11 +350,11 @@ def convert_geometry_to_parquet_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat
-            list of names from any taxonomy level and match the primary category with all its
-            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
-            the filter can only narrow down given pairs. Named groups are merged together.
-            Defaults to None.
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match the primary category with all its descendants. If theme type pairs are None,
+            they are taken from the filter. Otherwise, the filter can only narrow down given pairs.
+            Named groups are merged together. Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -497,9 +498,10 @@ def convert_geometry_to_geodataframe(
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
             for base/infrastructure or `{"road": ["primary", "secondary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match the primary
-            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match the primary category with all its descendants.
+            Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -695,11 +697,11 @@ def convert_geometry_to_geodataframe_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat
-            list of names from any taxonomy level and match the primary category with all its
-            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
-            the filter can only narrow down given pairs. Named groups are merged together.
-            Defaults to None.
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match the primary category with all its descendants. If theme type pairs are None,
+            they are taken from the filter. Otherwise, the filter can only narrow down given pairs.
+            Named groups are merged together. Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -852,9 +854,10 @@ def convert_bounding_box_to_parquet(
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
             for base/infrastructure or `{"road": ["primary", "secondary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match the primary
-            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match the primary category with all its descendants.
+            Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -1050,11 +1053,11 @@ def convert_bounding_box_to_parquet_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat
-            list of names from any taxonomy level and match the primary category with all its
-            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
-            the filter can only narrow down given pairs. Named groups are merged together.
-            Defaults to None.
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match the primary category with all its descendants. If theme type pairs are None,
+            they are taken from the filter. Otherwise, the filter can only narrow down given pairs.
+            Named groups are merged together. Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1199,9 +1202,10 @@ def convert_bounding_box_to_geodataframe(
         hierarchy_filter (Optional[HierarchyFilterValue], optional): Names from the data
             hierarchy below the given type used to filter features, e.g. `["bridge", "power"]`
             for base/infrastructure or `{"road": ["primary", "secondary"]}` for
-            transportation/segment. Levels can't be skipped, except for places categories, which
-            are passed as a flat list of names from any taxonomy level and match the primary
-            category with all its descendants. Combined with the pyarrow filter. Defaults to None.
+            transportation/segment. `False` cuts off a name with everything below it. Levels can't
+            be skipped, except for places categories, which are passed without nesting, as names
+            from any taxonomy level and match the primary category with all its descendants.
+            Combined with the pyarrow filter. Defaults to None.
         columns_to_download (Optional[list[str]], optional): List of columns to download.
             Automatically adds geometry column to the list. If None, will download all columns.
             Defaults to None.
@@ -1396,11 +1400,11 @@ def convert_bounding_box_to_geodataframe_for_multiple_types(
         hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
             Names from the data hierarchy starting from the theme used to select and filter
             features, e.g. `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`.
-            Levels can't be skipped, except for places categories, which are passed as a flat
-            list of names from any taxonomy level and match the primary category with all its
-            descendants. If theme type pairs are None, they are taken from the filter. Otherwise,
-            the filter can only narrow down given pairs. Named groups are merged together.
-            Defaults to None.
+            `False` cuts off a name with everything below it. Levels can't be skipped, except for
+            places categories, which are passed without nesting, as names from any taxonomy level
+            and match the primary category with all its descendants. If theme type pairs are None,
+            they are taken from the filter. Otherwise, the filter can only narrow down given pairs.
+            Named groups are merged together. Defaults to None.
         columns_to_download (Optional[list[Optional[list[str]]]], optional): A list of pyarrow
             expressions used to filter specific theme type pair. Must be the same length as the list
             of theme type pairs. Defaults to None.
@@ -1470,10 +1474,10 @@ def convert_geometry_to_parquet_for_hierarchy_filter(
     Args:
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match the primary category with all its descendants. Named
-            groups are merged together.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match the primary
+            category with all its descendants. Named groups are merged together.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
@@ -1548,10 +1552,10 @@ def convert_geometry_to_geodataframe_for_hierarchy_filter(
     Args:
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match the primary category with all its descendants. Named
-            groups are merged together.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match the primary
+            category with all its descendants. Named groups are merged together.
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
@@ -1623,10 +1627,10 @@ def convert_bounding_box_to_parquet_for_hierarchy_filter(
     Args:
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match the primary category with all its descendants. Named
-            groups are merged together.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match the primary
+            category with all its descendants. Named groups are merged together.
         bbox (tuple[float, float, float, float]): Bounding box used to filter data.
             Order of values: xmin, ymin, xmax, ymax.
         release (Optional[str], optional): Release version. If not provided, will automatically load
@@ -1694,10 +1698,10 @@ def convert_bounding_box_to_geodataframe_for_hierarchy_filter(
     Args:
         hierarchy_filter (Union[HierarchyFilter, GroupedHierarchyFilter]): Names from the data
             hierarchy starting from the theme used to select and filter features, e.g.
-            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. Levels can't be
-            skipped, except for places categories, which are passed as a flat list of names from
-            any taxonomy level and match the primary category with all its descendants. Named
-            groups are merged together.
+            `{"base": {"water": True}, "places": {"place": ["food_and_drink"]}}`. `False` cuts off a
+            name with everything below it. Levels can't be skipped, except for places categories,
+            which are passed without nesting, as names from any taxonomy level and match the primary
+            category with all its descendants. Named groups are merged together.
         bbox (tuple[float, float, float, float]): Bounding box used to filter data.
             Order of values: xmin, ymin, xmax, ymax.
         release (Optional[str], optional): Release version. If not provided, will automatically load

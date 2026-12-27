@@ -656,6 +656,19 @@ def test_proper_args(args: list[str], expected_result: str) -> None:
     ],
 )  # type: ignore
 @P.case(
+    "Hierarchy filter with cut off type",
+    [
+        "--release",
+        TEST_RELEASE_VERSION,
+        "--geom-filter-bbox",
+        geometry_bbox_str(),
+        "transportation",
+        "segment",
+        "--hierarchy-filter",
+        "false",
+    ],
+)  # type: ignore
+@P.case(
     "Hierarchy filter with empty file",
     [
         "--release",

@@ -553,8 +553,10 @@ def main(
                 " the [bold dark_orange]JSON text[/bold dark_orange] form,"
                 ' e.g. \'["bridge", "power"]\' for base/infrastructure'
                 ' or \'{"road": ["primary"]}\' for transportation/segment.'
+                " False cuts off a name with everything below it,"
+                ' e.g. \'{"road": {"primary": {"link": false}}}\'.'
                 " Levels can't be skipped, except for places categories, which are passed"
-                " as a flat list of names from any taxonomy level."
+                " without nesting, as names from any taxonomy level."
                 " Cannot be used together with"
                 " [bold bright_cyan]hierarchy-filter-file[/bold bright_cyan]."
             ),
@@ -777,13 +779,16 @@ def main(
         )
 
     if hierarchy_filter_value is not None:
-        from overturemaestro.hierarchy_filter import resolve_hierarchy_filter
+        from overturemaestro.hierarchy_filter import apply_hierarchy_filter
         from overturemaestro.release_index import get_newest_release_version
 
         try:
-            resolve_hierarchy_filter(
-                {theme_value: {type_value: hierarchy_filter_value}},
+            apply_hierarchy_filter(
+                theme_type_pairs=[(theme_value, type_value)],
+                pyarrow_filters=None,
+                hierarchy_filter={theme_value: {type_value: hierarchy_filter_value}},
                 release=release_version or get_newest_release_version(),
+                include_alternate_categories=False,
             )
         except ValueError as ex:
             raise typer.BadParameter(str(ex)) from None
