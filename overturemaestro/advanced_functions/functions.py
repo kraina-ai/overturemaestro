@@ -4,6 +4,7 @@ Advanced Functions.
 This module contains helper functions to simplify the API.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Optional, Union, overload
 
@@ -1827,7 +1828,7 @@ def convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
-    pyarrow_filters: Optional[PYARROW_FILTERS] = None,
+    pyarrow_filters: Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]] = None,
     include_all_possible_columns: bool = True,
     hierarchy_depth: HierarchyDepth = "auto",
     compression: str = PARQUET_COMPRESSION,
@@ -1860,8 +1861,9 @@ def convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
-        pyarrow_filters (Optional[PYARROW_FILTERS], optional): Dictionary with pyarrow expressions
-            used to additionally filter specific theme type pairs, e.g.
+        pyarrow_filters (Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]], optional):
+            Dictionary with pyarrow expressions used to additionally filter specific theme type
+            pairs, e.g.
             `{("places", "place"): [("confidence", ">", 0.9)]}`. Pairs missing in the dictionary
             are filtered only with the hierarchy filter. Defaults to None.
         include_all_possible_columns (bool, optional): Whether to have always the same list of
@@ -1932,7 +1934,7 @@ def convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter(
     geometry_filter: BaseGeometry,
     release: Optional[str] = None,
     *,
-    pyarrow_filters: Optional[PYARROW_FILTERS] = None,
+    pyarrow_filters: Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]] = None,
     include_all_possible_columns: bool = True,
     hierarchy_depth: HierarchyDepth = "auto",
     compression: str = PARQUET_COMPRESSION,
@@ -1964,8 +1966,9 @@ def convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter(
         geometry_filter (BaseGeometry): Geometry used to filter data.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
-        pyarrow_filters (Optional[PYARROW_FILTERS], optional): Dictionary with pyarrow expressions
-            used to additionally filter specific theme type pairs, e.g.
+        pyarrow_filters (Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]], optional):
+            Dictionary with pyarrow expressions used to additionally filter specific theme type
+            pairs, e.g.
             `{("places", "place"): [("confidence", ">", 0.9)]}`. Pairs missing in the dictionary
             are filtered only with the hierarchy filter. Defaults to None.
         include_all_possible_columns (bool, optional): Whether to have always the same list of
@@ -2032,7 +2035,7 @@ def convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter(
     bbox: tuple[float, float, float, float],
     release: Optional[str] = None,
     *,
-    pyarrow_filters: Optional[PYARROW_FILTERS] = None,
+    pyarrow_filters: Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]] = None,
     include_all_possible_columns: bool = True,
     hierarchy_depth: HierarchyDepth = "auto",
     compression: str = PARQUET_COMPRESSION,
@@ -2066,8 +2069,9 @@ def convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter(
             Order of values: xmin, ymin, xmax, ymax.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
-        pyarrow_filters (Optional[PYARROW_FILTERS], optional): Dictionary with pyarrow expressions
-            used to additionally filter specific theme type pairs, e.g.
+        pyarrow_filters (Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]], optional):
+            Dictionary with pyarrow expressions used to additionally filter specific theme type
+            pairs, e.g.
             `{("places", "place"): [("confidence", ">", 0.9)]}`. Pairs missing in the dictionary
             are filtered only with the hierarchy filter. Defaults to None.
         include_all_possible_columns (bool, optional): Whether to have always the same list of
@@ -2137,7 +2141,7 @@ def convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter(
     bbox: tuple[float, float, float, float],
     release: Optional[str] = None,
     *,
-    pyarrow_filters: Optional[PYARROW_FILTERS] = None,
+    pyarrow_filters: Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]] = None,
     include_all_possible_columns: bool = True,
     hierarchy_depth: HierarchyDepth = "auto",
     compression: str = PARQUET_COMPRESSION,
@@ -2170,8 +2174,9 @@ def convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter(
             Order of values: xmin, ymin, xmax, ymax.
         release (Optional[str], optional): Release version. If not provided, will automatically load
             newest available release version. Defaults to None.
-        pyarrow_filters (Optional[PYARROW_FILTERS], optional): Dictionary with pyarrow expressions
-            used to additionally filter specific theme type pairs, e.g.
+        pyarrow_filters (Optional[Mapping[tuple[str, str], Optional[PYARROW_FILTER]]], optional):
+            Dictionary with pyarrow expressions used to additionally filter specific theme type
+            pairs, e.g.
             `{("places", "place"): [("confidence", ">", 0.9)]}`. Pairs missing in the dictionary
             are filtered only with the hierarchy filter. Defaults to None.
         include_all_possible_columns (bool, optional): Whether to have always the same list of
