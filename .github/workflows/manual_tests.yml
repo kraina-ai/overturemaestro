@@ -36,6 +36,27 @@ jobs:
           pdm run pytest -v -s --durations=20 tests/base &&
           pdm run pytest -v -s --durations=20 tests/optional_imports
 
+  run-benchmark-newest:
+    # Uses almost all of the runner memory, so it runs once, apart from the tests matrix
+    name: Run benchmark tests 🏋️ (newest dependencies)
+    runs-on: ubuntu-latest
+    env:
+      COLUMNS: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install pdm
+        run: pip install pdm uv
+      - name: Generate lock with newest dependencies
+        run: pdm lock --lockfile pdm.newest.lock --python '==3.12.*' -G cli -dG test
+      - name: Install overturemaestro and tests dependencies
+        run: pdm install --lockfile pdm.newest.lock -G cli -dG test --skip=post_install
+      - name: Run benchmark tests with pytest
+        run: pdm run pytest -v -s --durations=20 tests/benchmark
+
   run-tests-oldest:
     name: Run tests 🛠️ on multiple systems 🖥️ and Python 🐍 versions (oldest dependencies)
     runs-on: ${{ matrix.os }}
