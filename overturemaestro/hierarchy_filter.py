@@ -186,17 +186,16 @@ def resolve_single_hierarchy_filter(
     Paths under another selected path are removed, so `["food_and_drink", "restaurant"]` is reduced
     to `food_and_drink`.
     """
-    scope = list(
-        theme_type_pairs_scope
-        if theme_type_pairs_scope is not None
-        else get_available_theme_type_pairs(release=release)
-    )
+    available_pairs = get_available_theme_type_pairs(release=release)
+    scope = list(theme_type_pairs_scope if theme_type_pairs_scope is not None else available_pairs)
 
     selected: dict[tuple[str, str], list[HierarchyPath]] = {}
     excluded: dict[tuple[str, str], list[HierarchyPath]] = {}
     for path, is_selected in _iter_filter_paths(hierarchy_filter, ()):
         paths_per_pair = excluded if is_selected is False else selected
-        for theme_type_pair, hierarchy_path in _resolve_path(path, release, scope):
+        # cut off names don't select anything, so they can be outside of the scope
+        path_scope = available_pairs if is_selected is False else scope
+        for theme_type_pair, hierarchy_path in _resolve_path(path, release, path_scope):
             pair_paths = paths_per_pair.setdefault(theme_type_pair, [])
             if is_selected is not None:
                 pair_paths.append(hierarchy_path)

@@ -41,6 +41,7 @@ from overturemaestro._rich_progress import (
 from overturemaestro.data_downloader import (
     PYARROW_FILTER,
     _generate_geometry_hash,
+    _get_pyarrow_filter_cache_key,
     _get_result_files,
     download_data_for_multiple_types,
 )
@@ -1483,7 +1484,7 @@ def _generate_result_file_path(
     if pyarrow_filters is not None:
         h = hashlib.new("sha256")
         for theme_type_pair in sorted_theme_type_pairs:
-            h.update(str(params_per_theme_type_pair[theme_type_pair][1]).encode())
+            h.update(_get_pyarrow_filter_cache_key(params_per_theme_type_pair[theme_type_pair][1]))
         pyarrow_filter_hash_part = h.hexdigest()[:8]
 
     hierarchy_hash_part = ""

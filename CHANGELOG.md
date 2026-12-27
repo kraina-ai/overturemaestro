@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
+
+### Fixed
+
+- Cached results of another filter returned for `pyarrow_filters` and `hierarchy_filter` with more than 20 values in a list, if only the values in the middle were different
+
 ## [0.9.0] - 2026-12-27
 
 ### Added
 
 - `hierarchy_filter` parameter for raw and wide form functions, selecting features by names from the data hierarchy (theme, type, subtype, class, subclass and places categories) validated against the release, with named groups for the wide form producing a single column per group with the first matching name
-- `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
 - Hierarchy index with all existing names for every type, used by both `hierarchy_filter` and the wide form, with levels detected from the dataset columns. Types missing in the published index are generated locally
 - `"auto"` value of `hierarchy_depth` in the wide form, matching the depth to every name selected in `hierarchy_filter`, or using all columns without the filter
 - Functions with the `for_hierarchy_filter` suffix, for raw and wide form, downloading data using only a filter and an area, without theme type pairs
