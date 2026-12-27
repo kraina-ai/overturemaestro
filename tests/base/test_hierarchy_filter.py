@@ -40,6 +40,7 @@ from overturemaestro.functions import (
 from overturemaestro.hierarchy_filter import (
     _get_category_paths,
     _to_path,
+    apply_hierarchy_filter,
     hierarchy_filter_to_pyarrow_expression,
     hierarchy_filter_to_sql_value,
     resolve_hierarchy_filter,
@@ -435,6 +436,16 @@ def test_wide_form_functions_for_hierarchy_filter(test_release_version: str) -> 
 @P.case(
     "Filter outside of pairs", [("base", "water")], None, BIG_ROADS, "missing in theme type pairs"
 )  # type: ignore
+@P.case(
+    "Wrong pyarrow filters key",
+    [("base", "water")],
+    {("base", "watr"): None},
+    None,
+    r"available in release .*, got \('base', 'watr'\)",
+)  # type: ignore
+@P.case(
+    "Wrong pyarrow filters key without pairs", None, {"base": None}, BIG_ROADS, "got 'base'"
+)  # type: ignore
 def test_raw_wrong_parameters(
     theme_type_pairs: Any, pyarrow_filters: Any, hierarchy_filter: Any, message: str
 ) -> None:
@@ -447,6 +458,65 @@ def test_raw_wrong_parameters(
             pyarrow_filters=pyarrow_filters,
             hierarchy_filter=hierarchy_filter,
         )
+
+
+def test_pyarrow_filters_dictionary() -> None:
+    """Test if a dictionary is matched to theme type pairs the same way as a list."""
+    pairs = [("base", "water"), ("base", "infrastructure")]
+    is_bridge = pc.field("class") == "bridge"
+
+    def _get_filters(theme_type_pairs: Any, pyarrow_filters: Any, hierarchy_filter: Any) -> str:
+        return str(
+            apply_hierarchy_filter(
+                theme_type_pairs,
+                pyarrow_filters,
+                hierarchy_filter,
+                release=TEST_RELEASE_VERSION,
+                include_alternate_categories=False,
+            )[:2]
+        )
+
+    for hierarchy_filter in (None, {"base": {"infrastructure": "bridge"}}):
+        for filters_dict, filters_list in (
+            ({("base", "infrastructure"): is_bridge}, [None, is_bridge]),
+            ({("places", "place"): is_bridge}, [None, None]),
+            ({}, [None, None]),
+        ):
+            assert _get_filters(pairs, filters_dict, hierarchy_filter) == _get_filters(
+                pairs, filters_list, hierarchy_filter
+            )
+
+    # without theme type pairs, the ones from the hierarchy filter are used
+    names = {"base": ["water", "infrastructure"]}
+    assert _get_filters(None, {("base", "infrastructure"): is_bridge}, names) == _get_filters(
+        pairs, [None, is_bridge], names
+    )
+
+
+def test_pyarrow_filters_dictionary_for_hierarchy_filter(test_release_version: str) -> None:
+    """Test if only the given type is additionally filtered, in the raw and wide form."""
+    hierarchy_filter = {"base": {"water": True, "infrastructure": True}}
+    pyarrow_filters = {
+        ("base", "infrastructure"): pc.field("class") == "bridge",
+        ("places", "place"): pc.field("confidence") > 0.9,
+    }
+    full, filtered = (
+        convert_geometry_to_geodataframe_for_hierarchy_filter(
+            hierarchy_filter, GEOMETRY, release=test_release_version, pyarrow_filters=filters
+        )
+        for filters in (None, pyarrow_filters)
+    )
+    is_bridge = full["base", "infrastructure"]["class"] == "bridge"
+    assert is_bridge.any() and not is_bridge.all()
+    assert list(filtered) == [("base", "water"), ("base", "infrastructure")]
+    assert set(filtered["base", "infrastructure"].index) == set(is_bridge[is_bridge].index)
+    assert set(filtered["base", "water"].index) == set(full["base", "water"].index)
+
+    wide_form = convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter(
+        hierarchy_filter, GEOMETRY, release=test_release_version, pyarrow_filters=pyarrow_filters
+    )
+    assert set(wide_form[wide_form["base|infrastructure"]].index) == set(is_bridge[is_bridge].index)
+    assert set(wide_form[wide_form["base|water"]].index) == set(full["base", "water"].index)
 
 
 def test_wide_form_columns_are_filtered(test_release_version: str) -> None:

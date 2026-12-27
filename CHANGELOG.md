@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hierarchy index with all existing names for every type, used by both `hierarchy_filter` and the wide form, with levels detected from the dataset columns. Types missing in the published index are generated locally
 - `"auto"` value of `hierarchy_depth` in the wide form, matching the depth to every name selected in `hierarchy_filter`, or using all columns without the filter
 - Functions with the `for_hierarchy_filter` suffix, for raw and wide form, downloading data using only a filter and an area, without theme type pairs
+- Dictionary with theme type pairs as keys in the `pyarrow_filters` parameter, matched to the downloaded types, so it can be used together with `hierarchy_filter` without theme type pairs. Functions with the `for_hierarchy_filter` suffix accept it as well
 - `--hierarchy-filter` and `--hierarchy-filter-file` CLI options
 - Example notebook for the hierarchy filter
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
