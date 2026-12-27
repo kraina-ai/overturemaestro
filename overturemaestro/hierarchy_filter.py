@@ -192,6 +192,12 @@ def resolve_single_hierarchy_filter(
     selected: dict[tuple[str, str], list[HierarchyPath]] = {}
     excluded: dict[tuple[str, str], list[HierarchyPath]] = {}
     for path, is_selected in _iter_filter_paths(hierarchy_filter, ()):
+        # cut off names are always before their parent, which is skipped if nothing is left in it
+        if is_selected is None and all(
+            () in excluded.get(theme_type_pair, [])
+            for theme_type_pair, _ in _resolve_path(path, release, available_pairs)
+        ):
+            continue
         paths_per_pair = excluded if is_selected is False else selected
         # cut off names don't select anything, so they can be outside of the scope
         path_scope = available_pairs if is_selected is False else scope

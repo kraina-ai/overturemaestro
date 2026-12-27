@@ -464,12 +464,24 @@ def test_cut_off_places(
 @P.case("Theme", {"divisions": True, "base": "water"})  # type: ignore
 @P.case("Theme in a group", {"group": {"divisions": True}})  # type: ignore
 @P.case("Type", {"base": "bathymetry"})  # type: ignore
+@P.case(
+    "Theme with a cut off type", {"divisions": {"division_boundary": False}, "base": "water"}
+)  # type: ignore
 def test_wide_form_unsupported_type(hierarchy_filter: Any) -> None:
     """Test if types available only in the raw form raise a readable error in the wide form."""
     with pytest.raises(ValueError, match="isn't supported in the wide form"):
         convert_geometry_to_wide_form_parquet_for_all_types(
             GEOMETRY, release=TEST_RELEASE_VERSION, hierarchy_filter=hierarchy_filter
         )
+
+
+def test_cut_off_all_types_of_unsupported_theme() -> None:
+    """Test if a theme outside of the scope can have all of its types cut off."""
+    assert resolve_hierarchy_filter(
+        {"addresses": {"address": False}, "base": "water"},
+        release=TEST_RELEASE_VERSION,
+        theme_type_pairs_scope=[("base", "water")],
+    ) == {("base", "water"): [HierarchySelection(((),))]}
 
 
 @P.parameters("hierarchy_filter", "filter_without_cut_off")  # type: ignore
