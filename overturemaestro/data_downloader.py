@@ -1093,7 +1093,7 @@ def _generate_result_file_path(
     pyarrow_filter_hash_part = "nofilter"
     if pyarrow_filter is not None:
         h = hashlib.new("sha256")
-        h.update(str(pyarrow_filter).encode())
+        h.update(_get_pyarrow_filter_cache_key(pyarrow_filter))
         pyarrow_filter_hash_part = h.hexdigest()[:8]
 
     columns_hash_part = ""
@@ -1113,6 +1113,14 @@ def _generate_result_file_path(
             f"{columns_hash_part}{sort_result_part}.parquet"
         )
     )
+
+
+def _get_pyarrow_filter_cache_key(pyarrow_filter: Optional["Expression"]) -> bytes:
+    import pickle
+
+    text = str(pyarrow_filter)
+    # pyarrow shortens long lists of values in the text, so different filters could look the same
+    return pickle.dumps(pyarrow_filter) if "..." in text else text.encode()
 
 
 def _generate_geometry_hash(geometry_filter: "BaseGeometry") -> str:
