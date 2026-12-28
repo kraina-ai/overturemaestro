@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
 
+## [0.9.2] - 2026-12-28
+
 ### Fixed
 
 - Always empty wide form columns, e.g. `buildings|building`, returned for `hierarchy_filter` with a numeric or `None` `hierarchy_depth`, for types with features without all hierarchy levels
+- Cached results of another filter returned for `pyarrow_filters` and `hierarchy_filter` with more than 20 values in a list, if only the values in the middle were different
 
 ## [0.9.1] - 2026-12-27
 
@@ -324,7 +327,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functions for downloading the data using generated indexes
 - Function for displaying available theme and type values
 
-[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.1...HEAD
+[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.2...HEAD
+
+[0.9.2]: https://github.com/kraina-ai/overturemaestro/compare/0.9.1...0.9.2
 
 [0.9.1]: https://github.com/kraina-ai/overturemaestro/compare/0.9.0...0.9.1
 
