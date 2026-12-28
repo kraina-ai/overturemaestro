@@ -223,6 +223,11 @@ def test_resolve_hierarchy_filter(hierarchy_filter: Any, expected: Any) -> None:
     },
     "segment/road/primary can't be selected, because transportation/segment is cut off",
 )  # type: ignore
+@P.case(
+    "Type both selected and cut off",
+    {"transportation": ["segment", {"segment": False}], "base": "water"},
+    "transportation/segment can't be selected, because transportation/segment is cut off",
+)  # type: ignore
 @P.case("Null", {"base": {"water": None}}, "Unsupported hierarchy filter value")  # type: ignore
 @P.case("Number in list", {"base": ["water", 1]}, "Unsupported hierarchy filter value")  # type: ignore
 @P.case("Wrong type", {"base": {"wrong_type": True}}, "isn't an available type")  # type: ignore

@@ -191,7 +191,7 @@ def resolve_single_hierarchy_filter(
 
     selected: dict[tuple[str, str], list[HierarchyPath]] = {}
     excluded: dict[tuple[str, str], list[HierarchyPath]] = {}
-    # cut off names go first, since their parent is skipped if nothing is left in it
+    # cut off names go first, since others are checked against them
     for path, is_selected in sorted(
         _iter_filter_paths(hierarchy_filter, ()), key=lambda item: item[1] is not False
     ):
@@ -205,20 +205,22 @@ def resolve_single_hierarchy_filter(
         path_scope = available_pairs if is_selected is False else scope
         for theme_type_pair, hierarchy_path in _resolve_path(path, release, path_scope):
             pair_paths = paths_per_pair.setdefault(theme_type_pair, [])
-            if is_selected is not None:
-                pair_paths.append(hierarchy_path)
+            if is_selected is None:
+                continue
+            # types selected by their theme can be still cut off
+            if is_selected and len(path) > 1:
+                for excluded_path in excluded.get(theme_type_pair, []):
+                    if _is_under(hierarchy_path, excluded_path):
+                        raise ValueError(
+                            f"{'/'.join((*theme_type_pair, *hierarchy_path))} can't be selected,"
+                            f" because {'/'.join((*theme_type_pair, *excluded_path))} is cut off"
+                            " with False."
+                        )
+            pair_paths.append(hierarchy_path)
 
     resolved_filter = {}
     for theme_type_pair, paths in selected.items():
         excluded_paths = _collapse_paths(sorted(excluded.get(theme_type_pair, [])))
-        for path in paths:
-            for excluded_path in excluded_paths:
-                # the whole type can be selected by its theme, so it can be still cut off
-                if path and _is_under(path, excluded_path):
-                    raise ValueError(
-                        f"{'/'.join((*theme_type_pair, *path))} can't be selected, because"
-                        f" {'/'.join((*theme_type_pair, *excluded_path))} is cut off with False."
-                    )
         if () not in excluded_paths:
             resolved_filter[theme_type_pair] = HierarchySelection(
                 _collapse_paths(paths), excluded_paths
