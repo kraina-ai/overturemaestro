@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Always empty wide form columns, e.g. `buildings|building`, returned for `hierarchy_filter` with a numeric or `None` `hierarchy_depth`, for types with features without all hierarchy levels
+- Cached results of another filter returned for `pyarrow_filters` and `hierarchy_filter` with more than 20 values in a list, if only the values in the middle were different
 
 ## [0.9.1] - 2026-12-27
 
