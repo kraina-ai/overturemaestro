@@ -475,10 +475,21 @@ def test_wide_form_unsupported_type(hierarchy_filter: Any) -> None:
         )
 
 
-def test_cut_off_all_types_of_unsupported_theme() -> None:
+@P.parameters("theme_filter")  # type: ignore
+@P.case("Single type", {"addresses": {"address": False}})  # type: ignore
+@P.case(
+    "Part of a type before the whole type",
+    {
+        "divisions": [
+            {"division_boundary": {"country": False}},
+            {"division": False, "division_area": False, "division_boundary": False},
+        ]
+    },
+)  # type: ignore
+def test_cut_off_all_types_of_unsupported_theme(theme_filter: Any) -> None:
     """Test if a theme outside of the scope can have all of its types cut off."""
     assert resolve_hierarchy_filter(
-        {"addresses": {"address": False}, "base": "water"},
+        {**theme_filter, "base": "water"},
         release=TEST_RELEASE_VERSION,
         theme_type_pairs_scope=[("base", "water")],
     ) == {("base", "water"): [HierarchySelection(((),))]}
