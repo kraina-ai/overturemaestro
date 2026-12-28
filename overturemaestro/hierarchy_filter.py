@@ -368,7 +368,10 @@ def filter_wide_column_definitions(
 
     def _overlaps(row: tuple[Optional[str], ...]) -> bool:
         row_path = _to_path(row)
-        return any(row_path[: len(path)] == path[: len(row_path)] for path in hierarchy_paths)
+        # cut paths to the available levels, not to the row, since rows can have empty levels
+        return any(
+            row_path[: len(path)] == path[: len(available_columns)] for path in hierarchy_paths
+        )
 
     mask = [
         _overlaps(row) for row in wide_column_definitions[available_columns].itertuples(index=False)
