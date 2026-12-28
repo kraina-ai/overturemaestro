@@ -508,8 +508,9 @@ def filter_wide_column_definitions(
 
     def _overlaps(row: tuple[Optional[str], ...]) -> bool:
         row_path = _to_path(row)
+        # cut paths to the available levels, not to the row, since rows can have empty levels
         return any(
-            _is_under(row_path, path) or _is_under(path, row_path) for path in selection.paths
+            row_path[: len(path)] == path[: len(available_columns)] for path in selection.paths
         )
 
     mask = [

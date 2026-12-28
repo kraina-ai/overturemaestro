@@ -1032,6 +1032,39 @@ def test_wide_form_depth_from_filter(test_release_version: str) -> None:
     assert list(pruned_df.columns) == [c for c in result_df.columns if result_df[c].any()]
 
 
+@P.parameters("hierarchy_filter", "hierarchy_depth", "column_prefix")  # type: ignore
+@P.case("Subtype", "residential", 1, "buildings|building|residential")  # type: ignore
+@P.case("Subtype with classes", "residential", 2, "buildings|building|residential")  # type: ignore
+@P.case(
+    "Class above its level", {"residential": "apartments"}, 1, "buildings|building|residential"
+)  # type: ignore
+@P.case(
+    "Class", {"residential": "apartments"}, 2, "buildings|building|residential|apartments"
+)  # type: ignore
+@P.case("Whole type", True, 1, "buildings|building")  # type: ignore
+def test_wide_form_columns_with_empty_levels(
+    test_release_version: str, hierarchy_filter: Any, hierarchy_depth: int, column_prefix: str
+) -> None:
+    """Test if columns of features without a subtype or a class are kept only when selected."""
+    path = convert_geometry_to_wide_form_parquet(
+        "buildings",
+        "building",
+        GEOMETRY,
+        release=test_release_version,
+        hierarchy_filter=hierarchy_filter,
+        hierarchy_depth=hierarchy_depth,
+    )
+    expected_columns = [
+        column
+        for column in get_all_possible_column_names(
+            test_release_version, "buildings", "building", hierarchy_depth=hierarchy_depth
+        )
+        if column.startswith(column_prefix)
+    ]
+    assert column_prefix in expected_columns
+    assert pq.ParquetFile(path).schema_arrow.names == ["id", "geometry", *expected_columns]
+
+
 def test_wide_form_depth_list_with_filter(test_release_version: str) -> None:
     """Test if an explicit depth is used only for its type and others follow the filter."""
     path = convert_geometry_to_wide_form_parquet_for_multiple_types(

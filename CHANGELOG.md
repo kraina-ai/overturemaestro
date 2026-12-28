@@ -10,11 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
-- Dictionary with theme type pairs as keys in the `pyarrow_filters` parameter, matched to the downloaded types, so it can be used together with `hierarchy_filter` without theme type pairs. Functions with the `for_hierarchy_filter` suffix accept it as well
 
 ### Fixed
 
 - Cached results of another filter returned for `pyarrow_filters` and `hierarchy_filter` with more than 20 values in a list, if only the values in the middle were different
+- Always empty wide form columns, e.g. `buildings|building`, returned for `hierarchy_filter` with a numeric or `None` `hierarchy_depth`, for types with features without all hierarchy levels
+
+## [0.9.1] - 2026-12-27
+
+### Added
+
+- Dictionary with theme type pairs as keys in the `pyarrow_filters` parameter, matched to the downloaded types, so it can be used together with `hierarchy_filter` without theme type pairs. Functions with the `for_hierarchy_filter` suffix accept it as well
 
 ## [0.9.0] - 2026-12-27
 
@@ -319,7 +325,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functions for downloading the data using generated indexes
 - Function for displaying available theme and type values
 
-[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.0...HEAD
+[Unreleased]: https://github.com/kraina-ai/overturemaestro/compare/0.9.1...HEAD
+
+[0.9.1]: https://github.com/kraina-ai/overturemaestro/compare/0.9.0...0.9.1
 
 [0.9.0]: https://github.com/kraina-ai/overturemaestro/compare/0.8.0...0.9.0
 
