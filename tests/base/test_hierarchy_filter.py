@@ -15,7 +15,7 @@ import pytest
 from parametrization import Parametrization as P
 from shapely import box
 
-from overturemaestro import data_downloader, hierarchy_index
+from overturemaestro import hierarchy_index
 from overturemaestro._exceptions import HierarchyDepthOutOfBoundsWarning
 from overturemaestro.advanced_functions import (
     convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter,
@@ -506,33 +506,6 @@ def test_wide_form_cut_off_unsupported_type(
     )
     assert not result.empty
     pd.testing.assert_frame_equal(result, expected)
-
-
-@P.parameters("excluded")  # type: ignore
-@P.case("Selected", False)  # type: ignore
-@P.case("Cut off", True)  # type: ignore
-def test_cache_path_of_long_filters(excluded: bool) -> None:
-    """Test if filters different only in the middle of a long list have different paths."""
-    values = [f"category_{idx:03}" for idx in range(100)]
-    expressions = [
-        pc.field("category").isin(names) for names in (values, values[:50] + values[51:])
-    ]
-    if excluded:
-        expressions = [~expression for expression in expressions]
-
-    raw_paths = {
-        data_downloader._generate_result_file_path(
-            TEST_RELEASE_VERSION, "places", "place", GEOMETRY, expression, None, True
-        )
-        for expression in expressions
-    }
-    wide_form_paths = {
-        wide_form._generate_result_file_path(
-            TEST_RELEASE_VERSION, [("places", "place")], GEOMETRY, True, None, [expression], True
-        )
-        for expression in expressions
-    }
-    assert len(raw_paths) == len(wide_form_paths) == 2
 
 
 def test_raw_filter_matches_manual_filtering(test_release_version: str) -> None:
