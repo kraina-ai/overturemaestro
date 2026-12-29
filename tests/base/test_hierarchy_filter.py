@@ -44,7 +44,6 @@ from overturemaestro.hierarchy_filter import (
     _get_category_paths,
     _to_path,
     apply_hierarchy_filter,
-    expand_hierarchy_paths,
     hierarchy_filter_to_pyarrow_expression,
     hierarchy_filter_to_sql_value,
     resolve_hierarchy_filter,
@@ -946,6 +945,11 @@ def test_wide_form_wrong_depth() -> None:
 @P.case(
     "Shallower than the filter",
     1,
+    ["arts_and_entertainment"] * 5 + [None],
+)  # type: ignore
+@P.case(
+    "Same as in the filter",
+    2,
     ["gaming_venue", "gaming_venue", "gaming_venue", "gaming_venue", "museum", None],
 )  # type: ignore
 def test_group_value_with_depth(depth: int, expected: list[Any]) -> None:
@@ -960,19 +964,22 @@ def test_group_value_with_depth(depth: int, expected: list[Any]) -> None:
                 # the order from the filter goes first, then the most detailed name
                 {"primary": "hotel", "alternates": ["museum", "gaming_venue", "casino"]},
                 {"primary": "hotel", "alternates": ["museum"]},
-                {"primary": "hotel", "alternates": None},
+                # names below the same parent as in the filter aren't matched
+                {"primary": "theatre_venue", "alternates": None},
             ]
         }
     )
     pair = ("places", "place")
+    assert "theatre_venue" in _descendant_categories("arts_and_entertainment")
     paths = resolve_hierarchy_filter(
         {"places": {"place": ["gaming_venue", "museum"]}}, release=TEST_RELEASE_VERSION
     )[pair]
     value = hierarchy_filter_to_sql_value(
         *pair,
-        expand_hierarchy_paths(*pair, paths, depth, TEST_RELEASE_VERSION),
+        paths,
         TEST_RELEASE_VERSION,
         include_alternate_categories=True,
+        depth=depth,
     )
     result = duckdb.sql(f"SELECT {value} AS name FROM places").fetchall()
 
@@ -989,8 +996,7 @@ def test_whole_type_group_value_with_depth(depth: int, expected: list[str]) -> N
         {"subtype": ["residential", "residential", None], "class": ["apartments", None, None]}
     )
     pair = ("buildings", "building")
-    paths = expand_hierarchy_paths(*pair, None, depth, TEST_RELEASE_VERSION)
-    value = hierarchy_filter_to_sql_value(*pair, paths, TEST_RELEASE_VERSION, True)
+    value = hierarchy_filter_to_sql_value(*pair, None, TEST_RELEASE_VERSION, True, depth=depth)
     result = duckdb.sql(f"SELECT {value} AS name FROM buildings").fetchall()
 
     assert [name for (name,) in result] == [f"buildings|building{suffix}" for suffix in expected]
@@ -1013,7 +1019,7 @@ def test_wide_form_groups_with_hierarchy_depth(test_release_version: str) -> Non
         return path, pq.ParquetFile(path).read().to_pandas().set_index("id").sort_index()
 
     auto_path, auto_df = _load("auto")
-    depths = [None, 3, {("places", "place"): 3}]
+    depths = [None, 3, {("places", "place"): 3}, 1, 0]
     paths = {auto_path}
     for hierarchy_depth in depths:
         path, result_df = _load(hierarchy_depth)
@@ -1027,8 +1033,9 @@ def test_wide_form_groups_with_hierarchy_depth(test_release_version: str) -> Non
         for group in hierarchy_filter:
             values, auto_values = result_df[group], auto_df[group]
             assert values.isna().equals(auto_values.isna())
+            # the name is only longer or shorter
             assert all(
-                f"{value}|".startswith(f"{auto_value}|")
+                f"{value}|".startswith(f"{auto_value}|") or f"{auto_value}|".startswith(f"{value}|")
                 for value, auto_value in zip(values.dropna(), auto_values.dropna())
             )
             assert set(values.dropna()) <= set(possible_names[group])
@@ -1039,8 +1046,11 @@ def test_wide_form_groups_with_hierarchy_depth(test_release_version: str) -> Non
 
     assert len(paths) == len(depths) + 1
 
-    # names aren't cut above the filter, so the result is the same
-    assert _load(0)[0] == auto_path
+    # only selected roads are used, even if they have a more general name
+    assert set(_load(1)[1]["traffic"].dropna()) == {
+        "base|infrastructure|barrier",
+        "transportation|segment|road",
+    }
 
 
 def test_wide_form_groups_with_depth_per_group(test_release_version: str) -> None:
@@ -1172,13 +1182,36 @@ def test_wide_form_column_names_without_unused_names() -> None:
         "places|place|arts_and_entertainment|gaming_venue",
         "base|infrastructure|barrier",
     )
-    assert _get_names("auto") == _get_names(1) == {"gaming": [gaming], "barriers": [barrier]}
+    assert _get_names("auto") == {"gaming": [gaming], "barriers": [barrier]}
+    assert _get_names(1) == {
+        "gaming": ["places|place|arts_and_entertainment"],
+        "barriers": [barrier],
+    }
 
     names = _get_names({("places", "place"): 3, ("base", "infrastructure"): 2})
     assert {gaming, f"{gaming}|casino"} <= set(names["gaming"])
     # every barrier has a class
     assert f"{barrier}|fence" in names["barriers"]
     assert barrier not in names["barriers"]
+
+
+@P.parameters("hierarchy_depth")  # type: ignore
+@P.case("Automatic", "auto")  # type: ignore
+@P.case("Type", 0)  # type: ignore
+@P.case("Shallower than the filter", 1)  # type: ignore
+@P.case("Mixed", 2)  # type: ignore
+@P.case("All levels", None)  # type: ignore
+def test_group_names_are_the_same_as_columns(hierarchy_depth: Any) -> None:
+    """Test if depth has the same meaning with and without groups."""
+    hierarchy_filter: Any = BIG_ROADS | {
+        "places": {"place": ["restaurant", "bar"]},
+        "buildings": {"building": "residential"},
+    }
+    column_names, group_names = (
+        get_wide_form_column_names(names, TEST_RELEASE_VERSION, hierarchy_depth=hierarchy_depth)
+        for names in (hierarchy_filter, {"group": hierarchy_filter})
+    )
+    assert group_names == {"group": column_names}
 
 
 def test_all_column_names_without_filter() -> None:

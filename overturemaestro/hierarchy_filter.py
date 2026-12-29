@@ -257,24 +257,22 @@ def get_possible_hierarchy_paths(
     """
     Get names of features from a single branch cut to a given depth.
 
-    Names are never shorter than the branch. The branch itself is returned only if there are
-    features without more detailed names.
+    The branch itself is returned only if there are features without more detailed names.
     """
-    branch_depth = len(hierarchy_path)
     return {
-        path[: max(depth, branch_depth)]
+        path[:depth]
         for path in _get_feature_paths(theme, type, release)
-        if path[:branch_depth] == hierarchy_path
+        if path[: len(hierarchy_path)] == hierarchy_path
     }
 
 
-def expand_hierarchy_paths(
+def _expand_hierarchy_paths(
     theme: str,
     type: str,
-    hierarchy_paths: Optional[list[tuple[str, ...]]],
+    hierarchy_paths: list[tuple[str, ...]],
     depth: int,
     release: str,
-) -> Optional[list[tuple[str, ...]]]:
+) -> list[tuple[str, ...]]:
     """
     Add more detailed names, up to a given depth, before every selected path.
 
@@ -282,13 +280,16 @@ def expand_hierarchy_paths(
     one is the most detailed and the same features are matched. The empty path is the whole type.
     """
     expanded_paths: list[tuple[str, ...]] = []
-    for hierarchy_path in [()] if hierarchy_paths is None else hierarchy_paths:
-        possible_paths = get_possible_hierarchy_paths(theme, type, hierarchy_path, depth, release)
-        expanded_paths.extend(
-            sorted(possible_paths - {hierarchy_path}, key=lambda path: (-len(path), path))
-        )
+    for hierarchy_path in hierarchy_paths:
+        if depth > len(hierarchy_path):
+            possible_paths = get_possible_hierarchy_paths(
+                theme, type, hierarchy_path, depth, release
+            )
+            expanded_paths.extend(
+                sorted(possible_paths - {hierarchy_path}, key=lambda path: (-len(path), path))
+            )
         expanded_paths.append(hierarchy_path)
-    return None if expanded_paths == [()] else expanded_paths
+    return expanded_paths
 
 
 def hierarchy_filter_to_pyarrow_expression(
@@ -365,15 +366,21 @@ def hierarchy_filter_to_sql_value(
     hierarchy_paths: Optional[list[tuple[str, ...]]],
     release: str,
     include_alternate_categories: bool,
+    depth: Optional[int] = None,
 ) -> str:
     """
     Translate selected hierarchy paths of a single type into the first matching one in DuckDB.
 
     The value has the same format as wide form columns, e.g. `transportation|segment|road`. Paths
     are checked in the order from the filter. Places are matched by the primary category first.
+
+    Without a depth, the value ends at the name from the filter. Otherwise, it has names up to a
+    given depth, but features are still matched by the names from the filter.
     """
     if hierarchy_paths is None:
-        return f"'{theme}|{type}'"
+        hierarchy_paths = [()]
+    if depth is not None:
+        hierarchy_paths = _expand_hierarchy_paths(theme, type, hierarchy_paths, depth, release)
 
     alternates_passes = [False]
     # the whole type matches every feature by its primary category
@@ -394,7 +401,7 @@ def hierarchy_filter_to_sql_value(
                 release=release,
                 include_alternate_categories=alternates_pass,
             )
-            value = sql_escape("|".join((theme, type, *path)))
+            value = sql_escape("|".join((theme, type, *path[:depth])))
             when_clauses.append(f"WHEN {condition} THEN '{value}'")
 
     return f"CASE {' '.join(when_clauses)} END"

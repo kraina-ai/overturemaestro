@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `hierarchy_depth` for named groups in `hierarchy_filter`, which makes the names in the group columns more detailed without changing the features and their groups, e.g. `gaming_venue|casino` instead of `gaming_venue`. Can be set per group with a dictionary with names of groups as keys
+- `hierarchy_depth` for named groups in `hierarchy_filter`, which makes the names in the group columns more detailed or more general without changing the features and their groups, e.g. `gaming_venue|casino` instead of `gaming_venue`. Can be set per group with a dictionary with names of groups as keys
 - Dictionary with theme type pairs as keys in the `hierarchy_depth` parameter, where missing pairs use `"auto"`. Functions with the `for_hierarchy_filter` suffix accept it as well
 - `get_wide_form_column_names` function returning columns, or possible values of the group columns, for given `hierarchy_filter`, `hierarchy_depth` and theme type pairs, without downloading any features
 

@@ -514,9 +514,9 @@ def convert_geometry_to_wide_form_geodataframe_for_all_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -695,9 +695,9 @@ def convert_geometry_to_wide_form_geodataframe_for_multiple_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -1059,9 +1059,9 @@ def convert_bounding_box_to_wide_form_parquet_for_all_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -1248,9 +1248,9 @@ def convert_bounding_box_to_wide_form_parquet_for_multiple_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -1603,9 +1603,9 @@ def convert_bounding_box_to_wide_form_geodataframe_for_all_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -1784,9 +1784,9 @@ def convert_bounding_box_to_wide_form_geodataframe_for_multiple_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -1908,10 +1908,10 @@ def convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
             e.g. `{("places", "place"): 3}`. Pairs missing in the dictionary use "auto" and unused
             ones are ignored, but they have to exist in the release. If "auto", will use a single
             column per name selected in the hierarchy filter. If None, will use all available
-            columns below the selected names. With named groups, sets how detailed are the names in
-            the group columns, which are never shorter than the names from the filter. Names of
-            groups can be also used as keys, with a single value or a dictionary with theme type
-            pairs, e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
+            columns below the selected names. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs, e.g. `{"food": 3,
+            "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
@@ -2019,10 +2019,10 @@ def convert_geometry_to_wide_form_geodataframe_for_hierarchy_filter(
             e.g. `{("places", "place"): 3}`. Pairs missing in the dictionary use "auto" and unused
             ones are ignored, but they have to exist in the release. If "auto", will use a single
             column per name selected in the hierarchy filter. If None, will use all available
-            columns below the selected names. With named groups, sets how detailed are the names in
-            the group columns, which are never shorter than the names from the filter. Names of
-            groups can be also used as keys, with a single value or a dictionary with theme type
-            pairs, e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
+            columns below the selected names. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs, e.g. `{"food": 3,
+            "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
@@ -2128,10 +2128,10 @@ def convert_bounding_box_to_wide_form_parquet_for_hierarchy_filter(
             e.g. `{("places", "place"): 3}`. Pairs missing in the dictionary use "auto" and unused
             ones are ignored, but they have to exist in the release. If "auto", will use a single
             column per name selected in the hierarchy filter. If None, will use all available
-            columns below the selected names. With named groups, sets how detailed are the names in
-            the group columns, which are never shorter than the names from the filter. Names of
-            groups can be also used as keys, with a single value or a dictionary with theme type
-            pairs, e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
+            columns below the selected names. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs, e.g. `{"food": 3,
+            "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.
@@ -2239,10 +2239,10 @@ def convert_bounding_box_to_wide_form_geodataframe_for_hierarchy_filter(
             e.g. `{("places", "place"): 3}`. Pairs missing in the dictionary use "auto" and unused
             ones are ignored, but they have to exist in the release. If "auto", will use a single
             column per name selected in the hierarchy filter. If None, will use all available
-            columns below the selected names. With named groups, sets how detailed are the names in
-            the group columns, which are never shorter than the names from the filter. Names of
-            groups can be also used as keys, with a single value or a dictionary with theme type
-            pairs, e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
+            columns below the selected names. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs, e.g. `{"food": 3,
+            "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         compression (str, optional): Compression of the final parquet file.
             Check https://duckdb.org/docs/sql/statements/copy#parquet-options for more info.

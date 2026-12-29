@@ -52,7 +52,6 @@ from overturemaestro.hierarchy_filter import (
     HierarchyFilter,
     ResolvedHierarchyFilter,
     apply_hierarchy_filter,
-    expand_hierarchy_paths,
     filter_wide_column_definitions,
     get_possible_hierarchy_paths,
     hierarchy_filter_to_sql_condition,
@@ -397,6 +396,7 @@ def _transform_to_hierarchy_groups(
     include_alternate_categories: bool,
     include_empty_columns: bool,
     save_matching_names: bool,
+    group_depths: Optional[dict[str, dict[tuple[str, str], int]]] = None,
 ) -> Path:
     connection = set_up_duckdb_connection(working_directory)
 
@@ -414,6 +414,7 @@ def _transform_to_hierarchy_groups(
                     hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
                     release=release_version,
                     include_alternate_categories=include_alternate_categories,
+                    depth=(group_depths or {}).get(group_name, {}).get((theme, type)),
                 )
             case_clauses.append(f'CAST({value} AS VARCHAR) AS "{escaped_group_name}"')
             continue
@@ -898,9 +899,9 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -970,22 +971,12 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     if pyarrow_filters is not None and len(theme_type_pairs) != len(pyarrow_filters):
         raise ValueError("Pyarrow filters length doesn't match length of theme type pairs.")
 
+    group_depths: dict[str, dict[tuple[str, str], int]] = {}
     if grouped_hierarchy_filter is not None:
         group_depths = _get_group_depths(
             hierarchy_depth, theme_type_pairs, grouped_hierarchy_filter, release
         )
-        grouped_hierarchy_filter = {
-            group_name: {
-                pair: (
-                    expand_hierarchy_paths(*pair, paths, group_depths[group_name][pair], release)
-                    if pair in group_depths[group_name]
-                    else paths
-                )
-                for pair, paths in group_filter.items()
-            }
-            for group_name, group_filter in grouped_hierarchy_filter.items()
-        }
-        # depth is already applied to the names, and matching them requires all hierarchy columns
+        # depth of groups is applied only to the names, matching requires all hierarchy columns
         hierarchy_depth = "auto"
 
         # features from types without any group would have only empty values
@@ -1053,6 +1044,16 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
             **(
                 {"hierarchy_filter_group_names": sorted(grouped_hierarchy_filter.items())}
                 if grouped_hierarchy_filter is not None
+                else {}
+            ),
+            **(
+                {
+                    "hierarchy_filter_group_depths": [
+                        (group_name, sorted(depths.items()))
+                        for group_name, depths in sorted(group_depths.items())
+                    ]
+                }
+                if any(group_depths.values())
                 else {}
             ),
             **(
@@ -1179,6 +1180,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                                 grouped_hierarchy_filter is not None or include_all_possible_columns
                             ),
                             save_matching_names=grouped_hierarchy_filter is not None,
+                            group_depths=group_depths,
                         )
                     elif not hierachy_columns:
                         _transform_to_wide_form_without_hierarchy(
@@ -1400,9 +1402,9 @@ def convert_geometry_to_wide_form_parquet_for_all_types(
             keys. Pairs missing in the dictionary use "auto" and unused ones are ignored, but they
             have to exist in the release. If "auto", will use a single column per name selected in
             the hierarchy filter, or all available columns without the filter. If None, will always
-            use all available columns. With named groups, sets how detailed are the names in the
-            group columns, which are never shorter than the names from the filter. Names of groups
-            can be also used as keys, with a single value or a dictionary with theme type pairs,
+            use all available columns. With named groups, sets the level of the names in the
+            group columns, without changing the selected features. Names of groups can be also used
+            as keys, with a single value or a dictionary with theme type pairs,
             e.g. `{"food": 3, "transport": {("transportation", "segment"): 2}}`.
             Defaults to "auto".
         pyarrow_filters (Optional[PYARROW_FILTERS], optional): Pyarrow expressions used to filter
@@ -1601,16 +1603,18 @@ def get_wide_form_column_names(
         )
         return {
             group_name: sorted(
-                "|".join((*pair, *possible_path))
-                for pair, paths in group_filter.items()
-                for path in ([()] if paths is None else paths)
-                for possible_path in (
-                    get_possible_hierarchy_paths(
-                        *pair, path, group_depths[group_name][pair], release
+                {
+                    "|".join((*pair, *possible_path))
+                    for pair, paths in group_filter.items()
+                    for path in ([()] if paths is None else paths)
+                    for possible_path in (
+                        get_possible_hierarchy_paths(
+                            *pair, path, group_depths[group_name][pair], release
+                        )
+                        if pair in group_depths[group_name]
+                        else [path]
                     )
-                    if pair in group_depths[group_name]
-                    else [path]
-                )
+                }
             )
             for group_name, group_filter in grouped_hierarchy_filter.items()
         }
