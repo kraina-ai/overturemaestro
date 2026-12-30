@@ -1585,7 +1585,7 @@ def get_wide_form_column_names(
     _check_release_version(release)
 
     classified_theme_type_pairs = list(get_theme_type_classification(release=release))
-    if hierarchy_filter is None and not theme_type_pairs:
+    if hierarchy_filter is None and theme_type_pairs is None:  # noqa: FURB124
         theme_type_pairs = classified_theme_type_pairs
 
     grouped_hierarchy_filter = _resolve_hierarchy_groups(hierarchy_filter, release)

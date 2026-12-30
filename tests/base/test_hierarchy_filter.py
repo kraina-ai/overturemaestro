@@ -1219,6 +1219,8 @@ def test_all_column_names_without_filter() -> None:
     assert get_wide_form_column_names(
         release=TEST_RELEASE_VERSION
     ) == get_all_possible_column_names(TEST_RELEASE_VERSION)
+    # an empty list doesn't select all types
+    assert get_wide_form_column_names(release=TEST_RELEASE_VERSION, theme_type_pairs=[]) == []
 
 
 @P.parameters("hierarchy_filter")  # type: ignore
