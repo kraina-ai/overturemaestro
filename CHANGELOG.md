@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
+
 ## [0.9.3] - 2026-12-30
 
 ### Added
