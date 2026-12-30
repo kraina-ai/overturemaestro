@@ -175,7 +175,9 @@ def apply_hierarchy_filter(
         if theme_type_pairs is None:
             raise ValueError("Theme type pairs are required without a hierarchy filter.")
         if isinstance(pyarrow_filters, Mapping):
-            pyarrow_filters = _match_pyarrow_filters(pyarrow_filters, theme_type_pairs, release)
+            pyarrow_filters = match_to_theme_type_pairs(
+                pyarrow_filters, theme_type_pairs, release, name="pyarrow filters"
+            )
         return theme_type_pairs, None if pyarrow_filters is None else list(pyarrow_filters), {}
 
     resolved_hierarchy_filter = resolve_hierarchy_filter(
@@ -185,7 +187,9 @@ def apply_hierarchy_filter(
     if isinstance(pyarrow_filters, Mapping):
         if theme_type_pairs is None:
             theme_type_pairs = list(resolved_hierarchy_filter.keys())
-        pyarrow_filters = _match_pyarrow_filters(pyarrow_filters, theme_type_pairs, release)
+        pyarrow_filters = match_to_theme_type_pairs(
+            pyarrow_filters, theme_type_pairs, release, name="pyarrow filters"
+        )
 
     if theme_type_pairs is None:
         if pyarrow_filters is not None:
@@ -225,20 +229,63 @@ def apply_hierarchy_filter(
     return theme_type_pairs, combined_filters, resolved_hierarchy_filter
 
 
-def _match_pyarrow_filters(
-    pyarrow_filters: Mapping[tuple[str, str], Any],
+def match_to_theme_type_pairs(
+    values: Mapping[tuple[str, str], Any],
     theme_type_pairs: list[tuple[str, str]],
     release: str,
+    name: str,
+    default: Any = None,
 ) -> list[Any]:
-    """Get pyarrow filters in the order of theme type pairs."""
+    """Get values from a dictionary in the order of theme type pairs."""
     available_pairs = get_available_theme_type_pairs(release=release)
-    wrong_keys = [key for key in pyarrow_filters if key not in available_pairs]
+    wrong_keys = [key for key in values if key not in available_pairs]
     if wrong_keys:
         raise ValueError(
-            "Keys of pyarrow filters must be theme type pairs available in release"
+            f"Keys of {name} must be theme type pairs available in release"
             f" {release}, got {', '.join(map(repr, wrong_keys))}."
         )
-    return [pyarrow_filters.get((theme, type)) for theme, type in theme_type_pairs]
+    return [values.get((theme, type), default) for theme, type in theme_type_pairs]
+
+
+def get_possible_hierarchy_paths(
+    theme: str,
+    type: str,
+    hierarchy_path: tuple[str, ...],
+    depth: int,
+    release: str,
+) -> set[tuple[str, ...]]:
+    """
+    Get names of features from a single branch cut to a given depth.
+
+    The branch itself is returned only if there are features without more detailed names.
+    """
+    return {
+        path[:depth]
+        for path in _get_feature_paths(theme, type, release)
+        if path[: len(hierarchy_path)] == hierarchy_path
+    }
+
+
+def _expand_hierarchy_paths(
+    theme: str,
+    type: str,
+    hierarchy_paths: list[tuple[str, ...]],
+    depth: int,
+    release: str,
+) -> list[tuple[str, ...]]:
+    """
+    Add more detailed names, up to a given depth, before every selected path.
+
+    Names are ordered from the deepest and the selected path is always last, so the first matching
+    one is the most detailed and the same features are matched. The empty path is the whole type.
+    """
+    expanded_paths: list[tuple[str, ...]] = []
+    for path in hierarchy_paths:
+        names = {path}
+        if depth > len(path):
+            names |= get_possible_hierarchy_paths(theme, type, path, depth, release)
+        expanded_paths.extend(sorted(names, key=lambda name: (-len(name), name)))
+    return expanded_paths
 
 
 def hierarchy_filter_to_pyarrow_expression(
@@ -255,7 +302,7 @@ def hierarchy_filter_to_pyarrow_expression(
     hierarchy_columns, index = _get_hierarchy_index(theme, type, release)
 
     if PLACES_CATEGORY_COLUMN in index.columns:
-        categories = _get_selected_categories(index, hierarchy_columns, hierarchy_paths)
+        categories = _get_selected_categories(theme, type, hierarchy_paths, release)
         expressions = [pc.field(*PLACES_PRIMARY_CATEGORY_FIELD).isin(categories)]
         if include_alternate_categories:
             # pyarrow can't check list membership in a dataset filter, so the list is joined
@@ -285,13 +332,13 @@ def hierarchy_filter_to_sql_condition(
     include_alternate_categories: bool,
 ) -> str:
     """Translate selected hierarchy paths of a single type into a DuckDB condition."""
-    if hierarchy_paths is None:
+    if hierarchy_paths is None or () in hierarchy_paths:
         return "true"
 
     hierarchy_columns, index = _get_hierarchy_index(theme, type, release)
 
     if PLACES_CATEGORY_COLUMN in index.columns:
-        categories = _get_selected_categories(index, hierarchy_columns, hierarchy_paths)
+        categories = _get_selected_categories(theme, type, hierarchy_paths, release)
         categories_list = ", ".join(f"'{sql_escape(category)}'" for category in categories)
         conditions = [f"taxonomy.primary IN ({categories_list})"]
         if include_alternate_categories:
@@ -315,18 +362,29 @@ def hierarchy_filter_to_sql_value(
     hierarchy_paths: Optional[list[tuple[str, ...]]],
     release: str,
     include_alternate_categories: bool,
+    depth: Optional[int] = None,
 ) -> str:
     """
     Translate selected hierarchy paths of a single type into the first matching one in DuckDB.
 
     The value has the same format as wide form columns, e.g. `transportation|segment|road`. Paths
     are checked in the order from the filter. Places are matched by the primary category first.
+
+    Without a depth, the value ends at the name from the filter. Otherwise, it has names up to a
+    given depth, but features are still matched by the names from the filter.
     """
     if hierarchy_paths is None:
-        return f"'{theme}|{type}'"
+        hierarchy_paths = [()]
+    if depth is not None:
+        hierarchy_paths = _expand_hierarchy_paths(theme, type, hierarchy_paths, depth, release)
 
     alternates_passes = [False]
-    if include_alternate_categories and (theme, type) == ("places", "place"):
+    # the whole type matches every feature by its primary category
+    if (
+        include_alternate_categories
+        and (theme, type) == ("places", "place")
+        and () not in hierarchy_paths
+    ):
         alternates_passes.append(True)
 
     when_clauses = []
@@ -339,7 +397,7 @@ def hierarchy_filter_to_sql_value(
                 release=release,
                 include_alternate_categories=alternates_pass,
             )
-            value = sql_escape("|".join((theme, type, *path)))
+            value = sql_escape("|".join((theme, type, *path[:depth])))
             when_clauses.append(f"WHEN {condition} THEN '{value}'")
 
     return f"CASE {' '.join(when_clauses)} END"
@@ -359,7 +417,7 @@ def filter_wide_column_definitions(
     hierarchy_columns, index = _get_hierarchy_index(theme, type, release)
 
     if PLACES_CATEGORY_COLUMN in index.columns:
-        categories = _get_selected_categories(index, hierarchy_columns, hierarchy_paths)
+        categories = _get_selected_categories(theme, type, hierarchy_paths, release)
         return wide_column_definitions[
             wide_column_definitions[PLACES_CATEGORY_COLUMN].isin(categories)
         ]
@@ -466,15 +524,10 @@ def _collapse_paths(paths: Iterable[tuple[str, ...]]) -> list[tuple[str, ...]]:
 
 
 def _get_selected_categories(
-    index: pd.DataFrame, hierarchy_columns: list[str], hierarchy_paths: list[tuple[str, ...]]
+    theme: str, type: str, hierarchy_paths: list[tuple[str, ...]], release: str
 ) -> list[str]:
-    return sorted(
-        category
-        for category, row in zip(
-            index[PLACES_CATEGORY_COLUMN], index[hierarchy_columns].itertuples(index=False)
-        )
-        if any(_to_path(row)[: len(path)] == path for path in hierarchy_paths)
-    )
+    categories_per_path = _get_categories_per_path(theme, type, release)
+    return sorted({category for path in hierarchy_paths for category in categories_per_path[path]})
 
 
 def _to_path(row: tuple[Optional[str], ...]) -> tuple[str, ...]:
@@ -496,13 +549,19 @@ def _get_hierarchy_index(theme: str, type: str, release: str) -> tuple[list[str]
 
 
 @cache
-def _get_hierarchy_paths(theme: str, type: str, release: str) -> frozenset[tuple[str, ...]]:
+def _get_feature_paths(theme: str, type: str, release: str) -> frozenset[tuple[str, ...]]:
+    """Get full paths of features, without the parent names which aren't used on their own."""
     hierarchy_columns, index = _get_hierarchy_index(theme, type, release)
-    paths: set[tuple[str, ...]] = set()
-    for row in index[hierarchy_columns].itertuples(index=False):
-        row_path = _to_path(row)
-        paths.update(row_path[:depth] for depth in range(1, len(row_path) + 1))
-    return frozenset(paths)
+    return frozenset(map(_to_path, index[hierarchy_columns].itertuples(index=False)))
+
+
+@cache
+def _get_hierarchy_paths(theme: str, type: str, release: str) -> frozenset[tuple[str, ...]]:
+    return frozenset(
+        path[:depth]
+        for path in _get_feature_paths(theme, type, release)
+        for depth in range(1, len(path) + 1)
+    )
 
 
 @cache
@@ -514,3 +573,15 @@ def _get_category_paths(theme: str, type: str, release: str) -> dict[str, tuple[
             index[PLACES_CATEGORY_COLUMN], index[hierarchy_columns].itertuples(index=False)
         )
     }
+
+
+@cache
+def _get_categories_per_path(
+    theme: str, type: str, release: str
+) -> dict[tuple[str, ...], list[str]]:
+    """Get categories under every path, since checking the index for each path is slow."""
+    categories_per_path: dict[tuple[str, ...], list[str]] = {}
+    for category, path in _get_category_paths(theme, type, release).items():
+        for depth in range(1, len(path) + 1):
+            categories_per_path.setdefault(path[:depth], []).append(category)
+    return categories_per_path
