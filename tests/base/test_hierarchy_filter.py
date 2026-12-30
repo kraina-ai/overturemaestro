@@ -245,7 +245,9 @@ def test_hierarchy_index_single_type_generation(
 
 def test_places_hierarchy() -> None:
     """Test if paths are found also for parents not used directly by any place."""
-    hierarchy = _build_places_hierarchy([["lodging", "hotel"], ["food", "restaurant", "pizzeria"]])
+    hierarchy = _build_places_hierarchy(
+        [["lodging", "hotel"], ["food", "restaurant", "pizzeria"]]
+    )
 
     assert list(hierarchy.columns) == ["category", "1", "2", "3"]
     # missing levels are None or NaN, depending on the pandas version
@@ -444,7 +446,9 @@ def test_wide_form_functions_for_hierarchy_filter(test_release_version: str) -> 
     None,
     r"available in release .*, got \('base', 'watr'\)",
 )  # type: ignore
-@P.case("Wrong pyarrow filters key without pairs", None, {"base": None}, BIG_ROADS, "got 'base'")  # type: ignore
+@P.case(
+    "Wrong pyarrow filters key without pairs", None, {"base": None}, BIG_ROADS, "got 'base'"
+)  # type: ignore
 def test_raw_wrong_parameters(
     theme_type_pairs: Any, pyarrow_filters: Any, hierarchy_filter: Any, message: str
 ) -> None:
@@ -659,8 +663,12 @@ def test_wide_form_depth_from_filter(test_release_version: str) -> None:
 @P.parameters("hierarchy_filter", "hierarchy_depth", "column_prefix")  # type: ignore
 @P.case("Subtype", "residential", 1, "buildings|building|residential")  # type: ignore
 @P.case("Subtype with classes", "residential", 2, "buildings|building|residential")  # type: ignore
-@P.case("Class above its level", {"residential": "apartments"}, 1, "buildings|building|residential")  # type: ignore
-@P.case("Class", {"residential": "apartments"}, 2, "buildings|building|residential|apartments")  # type: ignore
+@P.case(
+    "Class above its level", {"residential": "apartments"}, 1, "buildings|building|residential"
+)  # type: ignore
+@P.case(
+    "Class", {"residential": "apartments"}, 2, "buildings|building|residential|apartments"
+)  # type: ignore
 @P.case("Whole type", True, 1, "buildings|building")  # type: ignore
 def test_wide_form_columns_with_empty_levels(
     test_release_version: str, hierarchy_filter: Any, hierarchy_depth: int, column_prefix: str

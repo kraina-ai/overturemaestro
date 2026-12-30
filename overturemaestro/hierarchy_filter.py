@@ -280,15 +280,11 @@ def _expand_hierarchy_paths(
     one is the most detailed and the same features are matched. The empty path is the whole type.
     """
     expanded_paths: list[tuple[str, ...]] = []
-    for hierarchy_path in hierarchy_paths:
-        if depth > len(hierarchy_path):
-            possible_paths = get_possible_hierarchy_paths(
-                theme, type, hierarchy_path, depth, release
-            )
-            expanded_paths.extend(
-                sorted(possible_paths - {hierarchy_path}, key=lambda path: (-len(path), path))
-            )
-        expanded_paths.append(hierarchy_path)
+    for path in hierarchy_paths:
+        names = {path}
+        if depth > len(path):
+            names |= get_possible_hierarchy_paths(theme, type, path, depth, release)
+        expanded_paths.extend(sorted(names, key=lambda name: (-len(name), name)))
     return expanded_paths
 
 

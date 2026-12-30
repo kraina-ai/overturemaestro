@@ -329,41 +329,35 @@ def _resolve_hierarchy_groups(
 
 
 def _get_group_depths(
-    hierarchy_depth: HierarchyDepths,
+    hierarchy_depth: Any,
     theme_type_pairs: list[tuple[str, str]],
     grouped_hierarchy_filter: dict[str, ResolvedHierarchyFilter],
     release: str,
-) -> dict[str, dict[tuple[str, str], int]]:
-    """Get validated depths of types used in every group, without the automatic ones."""
-    depth_per_group: dict[str, Any] = dict.fromkeys(grouped_hierarchy_filter, hierarchy_depth)
-    if isinstance(hierarchy_depth, Mapping) and any(
+) -> dict[tuple[str, str, str], int]:
+    """Get a validated depth per group, theme and type, without the automatic ones."""
+    if not isinstance(hierarchy_depth, Mapping) or not any(
         isinstance(key, str) for key in hierarchy_depth
     ):
-        wrong_keys = [key for key in hierarchy_depth if key not in grouped_hierarchy_filter]
-        if wrong_keys:
-            raise ValueError(
-                "Keys of hierarchy depth must be either all theme type pairs or all names of groups"
-                f" from the hierarchy filter, got {', '.join(map(repr, wrong_keys))}."
-            )
-        depth_per_group = dict.fromkeys(grouped_hierarchy_filter, "auto")
-        depth_per_group.update(cast("Mapping[str, Any]", hierarchy_depth))
+        hierarchy_depth = dict.fromkeys(grouped_hierarchy_filter, hierarchy_depth)
 
-    return {
-        group_name: {
-            (theme, type): _check_depth_for_wide_form(
-                theme,
-                type,
-                _get_hierarchy_columns(theme, type, release, verbosity_mode="silent"),
-                depth,
-            )
-            for (theme, type), depth in zip(
-                theme_type_pairs,
-                _match_hierarchy_depths(depth_per_group[group_name], theme_type_pairs, release),
-            )
-            if depth != "auto" and (theme, type) in group_filter
-        }
-        for group_name, group_filter in grouped_hierarchy_filter.items()
-    }
+    if wrong_keys := [key for key in hierarchy_depth if key not in grouped_hierarchy_filter]:
+        raise ValueError(
+            "Keys of hierarchy depth must be either all theme type pairs or all names of groups"
+            f" from the hierarchy filter, got {', '.join(map(repr, wrong_keys))}."
+        )
+
+    group_depths = {}
+    for group_name, group_filter in grouped_hierarchy_filter.items():
+        depths = _match_hierarchy_depths(
+            hierarchy_depth.get(group_name, "auto"), theme_type_pairs, release
+        )
+        for (theme, type), depth in zip(theme_type_pairs, depths):
+            if depth != "auto" and (theme, type) in group_filter:
+                columns = _get_hierarchy_columns(theme, type, release, verbosity_mode="silent")
+                group_depths[(group_name, theme, type)] = _check_depth_for_wide_form(
+                    theme, type, columns, depth
+                )
+    return group_depths
 
 
 def _get_hierarchy_filter_columns(
@@ -396,7 +390,7 @@ def _transform_to_hierarchy_groups(
     include_alternate_categories: bool,
     include_empty_columns: bool,
     save_matching_names: bool,
-    group_depths: Optional[dict[str, dict[tuple[str, str], int]]] = None,
+    group_depths: dict[tuple[str, str, str], int],
 ) -> Path:
     connection = set_up_duckdb_connection(working_directory)
 
@@ -414,7 +408,7 @@ def _transform_to_hierarchy_groups(
                     hierarchy_paths=resolved_hierarchy_filter[(theme, type)],
                     release=release_version,
                     include_alternate_categories=include_alternate_categories,
-                    depth=(group_depths or {}).get(group_name, {}).get((theme, type)),
+                    depth=group_depths.get((group_name, theme, type)),
                 )
             case_clauses.append(f'CAST({value} AS VARCHAR) AS "{escaped_group_name}"')
             continue
@@ -971,7 +965,7 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
     if pyarrow_filters is not None and len(theme_type_pairs) != len(pyarrow_filters):
         raise ValueError("Pyarrow filters length doesn't match length of theme type pairs.")
 
-    group_depths: dict[str, dict[tuple[str, str], int]] = {}
+    group_depths: dict[tuple[str, str, str], int] = {}
     if grouped_hierarchy_filter is not None:
         group_depths = _get_group_depths(
             hierarchy_depth, theme_type_pairs, grouped_hierarchy_filter, release
@@ -1047,13 +1041,8 @@ def convert_geometry_to_wide_form_parquet_for_multiple_types(
                 else {}
             ),
             **(
-                {
-                    "hierarchy_filter_group_depths": [
-                        (group_name, sorted(depths.items()))
-                        for group_name, depths in sorted(group_depths.items())
-                    ]
-                }
-                if any(group_depths.values())
+                {"hierarchy_filter_group_depths": sorted(group_depths.items())}
+                if group_depths
                 else {}
             ),
             **(
@@ -1601,30 +1590,23 @@ def get_wide_form_column_names(
         group_depths = _get_group_depths(
             hierarchy_depth, theme_type_pairs, grouped_hierarchy_filter, release
         )
-        return {
-            group_name: sorted(
-                {
-                    "|".join((*pair, *possible_path))
-                    for pair, paths in group_filter.items()
-                    for path in ([()] if paths is None else paths)
-                    for possible_path in (
-                        get_possible_hierarchy_paths(
-                            *pair, path, group_depths[group_name][pair], release
-                        )
-                        if pair in group_depths[group_name]
-                        else [path]
+        group_values = {}
+        for group_name, group_filter in grouped_hierarchy_filter.items():
+            values: set[str] = set()
+            for pair, paths in group_filter.items():
+                group_depth = group_depths.get((group_name, *pair))
+                for path in [()] if paths is None else paths:
+                    names = (
+                        {path}
+                        if group_depth is None
+                        else get_possible_hierarchy_paths(*pair, path, group_depth, release)
                     )
-                }
-            )
-            for group_name, group_filter in grouped_hierarchy_filter.items()
-        }
+                    values.update("|".join((*pair, *name)) for name in names)
+            group_values[group_name] = sorted(values)
+        return group_values
 
-    hierarchy_depths = {
-        (theme, type): depth
-        for (theme, type), depth in zip(
-            theme_type_pairs, _match_hierarchy_depths(hierarchy_depth, theme_type_pairs, release)
-        )
-    }
+    depths = _match_hierarchy_depths(hierarchy_depth, theme_type_pairs, release)
+    hierarchy_depths = dict(zip(theme_type_pairs, depths))
 
     filter_columns = _get_hierarchy_filter_columns(hierarchy_depths, resolved_hierarchy_filter)
     columns: list[str] = []
