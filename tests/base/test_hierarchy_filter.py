@@ -28,7 +28,10 @@ from overturemaestro.advanced_functions import (
     wide_form,
 )
 from overturemaestro.advanced_functions.poi import _build_places_hierarchy
-from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
+from overturemaestro.advanced_functions.wide_form import (
+    get_all_possible_column_names,
+    get_wide_form_column_names,
+)
 from overturemaestro.functions import (
     convert_bounding_box_to_geodataframe_for_hierarchy_filter,
     convert_bounding_box_to_parquet_for_hierarchy_filter,
@@ -682,6 +685,12 @@ def test_wide_form_cut_off_branch(test_release_version: str) -> None:
     assert set(groups["without_links"].dropna()) == {secondary}
     assert set(groups["without_links"].dropna().index) == set(roads.index)
 
+    detailed_groups = _load(
+        {"without_links": without_links, "big_roads": BIG_ROADS}, hierarchy_depth=None
+    )
+    assert f"{secondary}|link" in set(detailed_groups["big_roads"])
+    assert detailed_groups["without_links"].equals(groups["without_links"])
+
 
 @P.parameters("hierarchy_filter")  # type: ignore
 @P.case("Type", {"base": {"water": False, "land": True}})  # type: ignore
@@ -1305,15 +1314,369 @@ def test_wide_form_wrong_depth() -> None:
         )
 
 
-@P.parameters("hierarchy_depth")  # type: ignore
-@P.case("Number", 1)  # type: ignore
-@P.case("All columns", None)  # type: ignore
-def test_wide_form_groups_with_hierarchy_depth(hierarchy_depth: Any) -> None:
-    """Test if hierarchy depth can't be used with groups."""
-    with pytest.raises(ValueError, match="Hierarchy depth"):
-        convert_geometry_to_wide_form_parquet_for_all_types(
+@P.parameters("depth", "expected")  # type: ignore
+@P.case(
+    "Deeper than the filter",
+    3,
+    ["casino", "gaming_venue", "gaming_venue", "casino", "museum", None],
+)  # type: ignore
+@P.case(
+    "Shallower than the filter",
+    1,
+    ["arts_and_entertainment"] * 5 + [None],
+)  # type: ignore
+@P.case(
+    "Same as in the filter",
+    2,
+    ["gaming_venue", "gaming_venue", "gaming_venue", "gaming_venue", "museum", None],
+)  # type: ignore
+def test_group_value_with_depth(depth: int, expected: list[Any]) -> None:
+    """Test if the most detailed name is used, with the same order of matching as without depth."""
+    places = pa.table(  # noqa: F841
+        {
+            "taxonomy": [
+                {"primary": "casino", "alternates": ["museum"]},
+                {"primary": "gaming_venue", "alternates": None},
+                # a more detailed alternate category doesn't replace the primary one
+                {"primary": "gaming_venue", "alternates": ["casino"]},
+                # the order from the filter goes first, then the most detailed name
+                {"primary": "hotel", "alternates": ["museum", "gaming_venue", "casino"]},
+                {"primary": "hotel", "alternates": ["museum"]},
+                # names below the same parent as in the filter aren't matched
+                {"primary": "theatre_venue", "alternates": None},
+            ]
+        }
+    )
+    pair = ("places", "place")
+    assert "theatre_venue" in _descendant_categories("arts_and_entertainment")
+    [selection] = resolve_hierarchy_filter(
+        {"places": {"place": ["gaming_venue", "museum"]}}, release=TEST_RELEASE_VERSION
+    )[pair]
+    value = hierarchy_filter_to_sql_value(
+        *pair,
+        selection,
+        TEST_RELEASE_VERSION,
+        include_alternate_categories=True,
+        depth=depth,
+    )
+    result = duckdb.sql(f"SELECT {value} AS name FROM places").fetchall()
+
+    assert [name and name.split("|")[-1] for (name,) in result] == expected
+
+
+@P.parameters("depth", "expected")  # type: ignore
+@P.case("Class", 2, ["|residential|apartments", "|residential", ""])  # type: ignore
+@P.case("Subtype", 1, ["|residential", "|residential", ""])  # type: ignore
+@P.case("Type", 0, ["", "", ""])  # type: ignore
+def test_whole_type_group_value_with_depth(depth: int, expected: list[str]) -> None:
+    """Test if a whole type keeps features without any names."""
+    buildings = pa.table(  # noqa: F841
+        {"subtype": ["residential", "residential", None], "class": ["apartments", None, None]}
+    )
+    pair = ("buildings", "building")
+    value = hierarchy_filter_to_sql_value(
+        *pair, HierarchySelection(), TEST_RELEASE_VERSION, True, depth=depth
+    )
+    result = duckdb.sql(f"SELECT {value} AS name FROM buildings").fetchall()
+
+    assert [name for (name,) in result] == [f"buildings|building{suffix}" for suffix in expected]
+
+
+@P.parameters("place_filter", "expected")  # type: ignore
+@P.case(
+    "Selected parent", {"food_and_drink": True, "bar": False}, ["restaurant", None, "bar", None]
+)  # type: ignore
+@P.case("Whole type", {"bar": False}, ["restaurant", None, "museum", "place"])  # type: ignore
+def test_cut_off_group_value_with_depth(place_filter: Any, expected: list[Any]) -> None:
+    """Test if cut off places don't have a name, but alternate categories are still used."""
+    places = pa.table(  # noqa: F841
+        {
+            "taxonomy": [
+                {"primary": "restaurant", "alternates": ["bar"]},
+                {"primary": "bar", "alternates": ["restaurant"]},
+                {"primary": "museum", "alternates": ["bar"]},
+                None,
+            ]
+        }
+    )
+    pair = ("places", "place")
+    hierarchy_filter = {"places": {"place": place_filter}}
+    [selection] = resolve_hierarchy_filter(hierarchy_filter, release=TEST_RELEASE_VERSION)[pair]
+    value = hierarchy_filter_to_sql_value(*pair, selection, TEST_RELEASE_VERSION, True, depth=3)
+    names = [name for (name,) in duckdb.sql(f"SELECT {value} AS name FROM places").fetchall()]
+    possible_names = get_wide_form_column_names(
+        {"group": hierarchy_filter}, TEST_RELEASE_VERSION, hierarchy_depth=3
+    )
+
+    assert [name and name.split("|")[-1] for name in names] == expected
+    assert isinstance(possible_names, dict)
+    # features without any category aren't in the index
+    assert set(names) - {None, "places|place"} <= set(possible_names["group"])
+    assert any(name.endswith("|bar") for name in possible_names["group"]) == ("bar" in expected)
+
+
+def test_wide_form_groups_with_hierarchy_depth(test_release_version: str) -> None:
+    """Test if depth changes only the names in groups, limited to the possible ones."""
+    hierarchy_filter: Any = {
+        "leisure": {"places": {"place": ["gaming_venue", "museum", "food_and_drink"]}},
+        "traffic": {"base": {"infrastructure": {"barrier": True}}} | BIG_ROADS,
+    }
+
+    def _load(hierarchy_depth: Any) -> tuple[Path, pd.DataFrame]:
+        path = convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
+            hierarchy_filter,
             GEOMETRY,
-            release=TEST_RELEASE_VERSION,
+            release=test_release_version,
             hierarchy_depth=hierarchy_depth,
-            hierarchy_filter={"roads": BIG_ROADS},
         )
+        return path, pq.ParquetFile(path).read().to_pandas().set_index("id").sort_index()
+
+    auto_path, auto_df = _load("auto")
+    depths = [None, 3, {("places", "place"): 3}, 1, 0]
+    paths = {auto_path}
+    for hierarchy_depth in depths:
+        path, result_df = _load(hierarchy_depth)
+        paths.add(path)
+        possible_names = get_wide_form_column_names(
+            hierarchy_filter, test_release_version, hierarchy_depth=hierarchy_depth
+        )
+        assert isinstance(possible_names, dict)
+
+        assert result_df.index.equals(auto_df.index)
+        for group in hierarchy_filter:
+            values, auto_values = result_df[group], auto_df[group]
+            assert values.isna().equals(auto_values.isna())
+            # the name is only longer or shorter
+            assert all(
+                f"{value}|".startswith(f"{auto_value}|") or f"{auto_value}|".startswith(f"{value}|")
+                for value, auto_value in zip(values.dropna(), auto_values.dropna())
+            )
+            assert set(values.dropna()) <= set(possible_names[group])
+
+        assert not result_df["leisure"].equals(auto_df["leisure"])
+        # types missing in the dictionary keep the names from the filter
+        assert result_df["traffic"].equals(auto_df["traffic"]) == isinstance(hierarchy_depth, dict)
+
+    assert len(paths) == len(depths) + 1
+
+    # only selected roads are used, even if they have a more general name
+    assert set(_load(1)[1]["traffic"].dropna()) == {
+        "base|infrastructure|barrier",
+        "transportation|segment|road",
+    }
+
+
+def test_wide_form_groups_with_depth_per_group(test_release_version: str) -> None:
+    """Test if every group can have its own depth, also for the same names."""
+    names: Any = {"places": {"place": ["museum", "food_and_drink"]}} | BIG_ROADS
+    hierarchy_filter = {group: names for group in ("auto", "number", "all", "pairs", "missing")}
+    hierarchy_depth: Any = {
+        "auto": "auto",
+        "number": 3,
+        "all": None,
+        "pairs": {("places", "place"): 3, ("base", "water"): 1},
+    }
+
+    path = convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
+        hierarchy_filter, GEOMETRY, release=test_release_version, hierarchy_depth=hierarchy_depth
+    )
+    result_df = pq.ParquetFile(path).read().to_pandas().set_index("id")
+    possible_names = get_wide_form_column_names(
+        hierarchy_filter, test_release_version, hierarchy_depth=hierarchy_depth
+    )
+    assert isinstance(possible_names, dict)
+
+    # the same values as with a single depth for all groups
+    for group, depth in (hierarchy_depth | {"missing": "auto"}).items():
+        single_path = convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
+            {"group": names}, GEOMETRY, release=test_release_version, hierarchy_depth=depth
+        )
+        single_df = pq.ParquetFile(single_path).read().to_pandas().set_index("id")
+        assert result_df[group].to_dict() == single_df["group"].to_dict(), group
+        assert set(result_df[group].dropna()) <= set(possible_names[group])
+        assert {"group": possible_names[group]} == get_wide_form_column_names(
+            {"group": names}, test_release_version, hierarchy_depth=depth
+        )
+
+    assert result_df["missing"].equals(result_df["auto"])
+    assert not result_df["number"].equals(result_df["auto"])
+    # roads aren't in the dictionary of this group
+    assert not result_df["pairs"].equals(result_df["number"])
+
+
+@P.parameters("hierarchy_depth", "message")  # type: ignore
+@P.case("Unknown group", {"fod": 1}, "names of groups.*'fod'")  # type: ignore
+@P.case("Groups mixed with pairs", {"food": 1, ("places", "place"): 1}, "names of groups.*'place'")  # type: ignore
+@P.case("Wrong pair in a group", {"food": {("places", "plac"): 1}}, "theme type pairs.*'plac'")  # type: ignore
+@P.case("Wrong value in a group", {"food": "all"}, "must be a number, 'auto' or None")  # type: ignore
+def test_wide_form_wrong_depth_per_group(hierarchy_depth: Any, message: str) -> None:
+    """Test if wrong depths of groups raise an error."""
+    with pytest.raises(ValueError, match=message):
+        get_wide_form_column_names(
+            {"food": {"places": {"place": "restaurant"}}},
+            TEST_RELEASE_VERSION,
+            hierarchy_depth=hierarchy_depth,
+        )
+
+
+def test_wide_form_groups_with_depth_list(test_release_version: str) -> None:
+    """Test if a list is matched to the given pairs before the unused ones are skipped."""
+    path = convert_geometry_to_wide_form_parquet_for_multiple_types(
+        [("base", "water"), ("transportation", "segment"), ("base", "infrastructure")],
+        GEOMETRY,
+        release=test_release_version,
+        hierarchy_depth=[0, "auto", 2],
+        hierarchy_filter={
+            "roads": {"transportation": {"segment": "road"}},
+            "bridges": {"base": {"infrastructure": "bridge"}},
+        },
+    )
+    result_df = pq.ParquetFile(path).read().to_pandas()
+    assert set(result_df["roads"].dropna()) == {"transportation|segment|road"}
+    assert "base|infrastructure|bridge|bridge" in set(result_df["bridges"])
+
+
+@P.parameters("theme_type_pairs", "hierarchy_filter", "hierarchy_depth")  # type: ignore
+@P.case("Whole type", [("base", "water")], None, 1)  # type: ignore
+@P.case("Whole type without levels", [("places", "place")], {"places": True}, 0)  # type: ignore
+@P.case(
+    "Names from a single type",
+    None,
+    {"transportation": {"segment": ["rail", {"road": ["primary"]}]}},
+    "auto",
+)  # type: ignore
+@P.case("Features without levels", None, {"buildings": {"building": ["residential"]}}, None)  # type: ignore
+@P.case(
+    "Dictionary with missing and unused pairs",
+    None,
+    BIG_ROADS | {"places": {"place": ["gaming_venue", "museum"]}, "base": ["water"]},
+    {("places", "place"): 3, ("base", "water"): 1, ("buildings", "building"): 1},
+)  # type: ignore
+@P.case(
+    "Cut off names",
+    None,
+    {
+        "transportation": {"segment": {"road": {"primary": [True, {"link": False}]}}},
+        "places": {"place": {"food_and_drink": False}},
+    },
+    {("transportation", "segment"): None, ("places", "place"): 1},
+)  # type: ignore
+@P.case(
+    "List with a type missing in the filter",
+    [("base", "water"), ("transportation", "segment")],
+    BIG_ROADS,
+    [1, 2],
+)  # type: ignore
+def test_wide_form_column_names(
+    test_release_version: str, theme_type_pairs: Any, hierarchy_filter: Any, hierarchy_depth: Any
+) -> None:
+    """Test if the names are the same as columns in the result."""
+    path = convert_geometry_to_wide_form_parquet_for_multiple_types(
+        theme_type_pairs,
+        GEOMETRY,
+        release=test_release_version,
+        hierarchy_filter=hierarchy_filter,
+        hierarchy_depth=hierarchy_depth,
+    )
+    column_names = get_wide_form_column_names(
+        hierarchy_filter,
+        test_release_version,
+        theme_type_pairs=theme_type_pairs,
+        hierarchy_depth=hierarchy_depth,
+    )
+    assert column_names == pq.ParquetFile(path).schema_arrow.names[2:]
+
+
+def test_wide_form_column_names_without_unused_names() -> None:
+    """Test if group names which can't be used by any feature are skipped."""
+
+    def _get_names(hierarchy_depth: Any) -> Any:
+        return get_wide_form_column_names(
+            {
+                "gaming": {"places": {"place": "gaming_venue"}},
+                "barriers": {"base": {"infrastructure": "barrier"}},
+            },
+            TEST_RELEASE_VERSION,
+            hierarchy_depth=hierarchy_depth,
+        )
+
+    gaming, barrier = (
+        "places|place|arts_and_entertainment|gaming_venue",
+        "base|infrastructure|barrier",
+    )
+    assert _get_names("auto") == {"gaming": [gaming], "barriers": [barrier]}
+    assert _get_names(1) == {
+        "gaming": ["places|place|arts_and_entertainment"],
+        "barriers": [barrier],
+    }
+
+    names = _get_names({("places", "place"): 3, ("base", "infrastructure"): 2})
+    assert {gaming, f"{gaming}|casino"} <= set(names["gaming"])
+    # every barrier has a class
+    assert f"{barrier}|fence" in names["barriers"]
+    assert barrier not in names["barriers"]
+
+
+@P.parameters("type_filter", "cut_off_filter")  # type: ignore
+@P.case("Selected parent", {"barrier": True}, {"barrier": [True, {"fence": False}]})  # type: ignore
+@P.case("Whole type", True, {"barrier": {"fence": False}})  # type: ignore
+def test_wide_form_column_names_with_cut_off_names(type_filter: Any, cut_off_filter: Any) -> None:
+    """Test if cut off names are skipped in groups, but don't change the columns."""
+    all_names, names = (
+        get_wide_form_column_names(
+            {"base": {"infrastructure": value}}, TEST_RELEASE_VERSION, hierarchy_depth=2
+        )
+        for value in (type_filter, cut_off_filter)
+    )
+    group_names = get_wide_form_column_names(
+        {"group": {"base": {"infrastructure": cut_off_filter}}},
+        TEST_RELEASE_VERSION,
+        hierarchy_depth=2,
+    )
+    fence = "base|infrastructure|barrier|fence"
+
+    assert names == all_names
+    assert fence in names
+    assert group_names == {"group": [name for name in names if name != fence]}
+
+
+@P.parameters("hierarchy_depth")  # type: ignore
+@P.case("Automatic", "auto")  # type: ignore
+@P.case("Type", 0)  # type: ignore
+@P.case("Shallower than the filter", 1)  # type: ignore
+@P.case("Mixed", 2)  # type: ignore
+@P.case("All levels", None)  # type: ignore
+def test_group_names_are_the_same_as_columns(hierarchy_depth: Any) -> None:
+    """Test if depth has the same meaning with and without groups."""
+    hierarchy_filter: Any = BIG_ROADS | {
+        "places": {"place": ["restaurant", "bar"]},
+        "buildings": {"building": "residential"},
+    }
+    column_names, group_names = (
+        get_wide_form_column_names(names, TEST_RELEASE_VERSION, hierarchy_depth=hierarchy_depth)
+        for names in (hierarchy_filter, {"group": hierarchy_filter})
+    )
+    assert group_names == {"group": column_names}
+
+
+def test_all_column_names_without_filter() -> None:
+    """Test if both functions return the same names of all types."""
+    assert get_wide_form_column_names(
+        release=TEST_RELEASE_VERSION
+    ) == get_all_possible_column_names(TEST_RELEASE_VERSION)
+    # an empty list doesn't select all types
+    assert get_wide_form_column_names(release=TEST_RELEASE_VERSION, theme_type_pairs=[]) == []
+
+
+@P.parameters("hierarchy_filter")  # type: ignore
+@P.case("Columns", BIG_ROADS)  # type: ignore
+@P.case("Groups", {"roads": BIG_ROADS})  # type: ignore
+def test_wide_form_wrong_depth_dictionary(hierarchy_filter: Any) -> None:
+    """Test if a pair missing in the release raises an error."""
+    kwargs: dict[str, Any] = {"hierarchy_depth": {("transportation", "road"): 1}}
+    with pytest.raises(ValueError, match=r"Keys of hierarchy depth.*'road'"):
+        convert_geometry_to_wide_form_parquet_for_hierarchy_filter(
+            hierarchy_filter, GEOMETRY, release=TEST_RELEASE_VERSION, **kwargs
+        )
+    with pytest.raises(ValueError, match=r"Keys of hierarchy depth.*'road'"):
+        get_wide_form_column_names(hierarchy_filter, TEST_RELEASE_VERSION, **kwargs)

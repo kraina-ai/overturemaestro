@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `False` in `hierarchy_filter`, which removes features with a given name and everything below it, without changing the wide form columns, e.g. all segments without links of primary roads with `{"road": {"primary": {"link": False}}}`, and `True` in a list selecting the whole level, e.g. only primary roads without links with `{"road": {"primary": [True, {"link": False}]}}` ([#121](https://github.com/kraina-ai/overturemaestro/issues/121))
+- `hierarchy_depth` for named groups in `hierarchy_filter`, which makes the names in the group columns more detailed or more general without changing the features and their groups, e.g. `gaming_venue|casino` instead of `gaming_venue`. Can be set per group with a dictionary with names of groups as keys
+- Dictionary with theme type pairs as keys in the `hierarchy_depth` parameter, where missing pairs use `"auto"`. Functions with the `for_hierarchy_filter` suffix accept it as well
+- `get_wide_form_column_names` function returning columns, or possible values of the group columns, for given `hierarchy_filter`, `hierarchy_depth` and theme type pairs, without downloading any features
 
 ## [0.9.2] - 2026-12-28
 
